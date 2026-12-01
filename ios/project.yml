@@ -11,6 +11,8 @@ options:
 packages:
   WakeOnCueCore:
     path: Packages/WakeOnCueCore
+  SpeakerRuntime:
+    path: Packages/SpeakerRuntime
 
 settings:
   base:
@@ -35,6 +37,7 @@ targets:
       - path: ../macos/WakeOnCue/Sync/SyncProtocol.swift
     dependencies:
       - package: WakeOnCueCore
+      - package: SpeakerRuntime
       - target: WakeOnCueWidgets
         embed: true
       - target: WakeOnCueWatch

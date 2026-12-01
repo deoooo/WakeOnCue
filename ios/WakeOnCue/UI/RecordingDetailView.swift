@@ -16,6 +16,9 @@ struct RecordingDetailView: View {
   @State private var transcript: [RealtimeTranscriptEvent] = []
   @State private var transcriptLoaded = false
   @State private var transcriptError: String?
+  @State private var hasSpeakerAudio: Bool?
+  @State private var requestedMarkPlayhead: TimeInterval?
+  @State private var editingAudioRange = false
   @State private var scrubberPosition: TimeInterval = 0
   @State private var isScrubbing = false
   @State private var activeSegmentID: String?
@@ -83,7 +86,18 @@ struct RecordingDetailView: View {
             .buttonStyle(.bordered)
             .accessibilityIdentifier("transcript-follow-playback")
           }
-          playbackSection
+          if hasSpeakerAudio == true, transcriptLoaded, transcriptError == nil,
+            transcript.isEmpty, playbackTotalDuration > 0, !editingAudioRange {
+            Button {
+              page = .transcript
+              requestedMarkPlayhead = scrubberPosition
+            } label: {
+              Label("Mark a voice at the playhead", systemImage: "waveform.badge.plus")
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("mark-speaker-at-playhead")
+          }
+          if hasSpeakerAudio != false { playbackSection }
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
@@ -115,6 +129,9 @@ struct RecordingDetailView: View {
       await refreshDisplayedRecording()
       await loadTranscript()
     }
+    .task(id: "\(recording.id)-\(model.transcriptVersion)") {
+      hasSpeakerAudio = await model.hasSpeakerAudio(displayedRecording)
+    }
     .task(id: "\(model.settings.spokenLanguage)-\(model.settings.activeSpeechEndpoint == nil)") {
       isSpokenLanguageSupported = await model.transcriptionSupportsSpokenLanguage()
     }
@@ -138,7 +155,7 @@ struct RecordingDetailView: View {
       if transcriptError != nil {
         Text("The existing transcript could not be read, so it may still hold content. Try again first if you can.")
       } else {
-        Text("The speaker labels and names in this transcript will be removed and cannot be recovered.")
+        Text("Replacing the transcript can change its original speaker groups. Your time-based speaker labels stay with the recording.")
       }
     }
     .onChange(of: model.playbackPosition) {
@@ -408,67 +425,25 @@ struct RecordingDetailView: View {
             identifier: "set-up-transcription"
           )
         }
-      } else {
-        VStack(alignment: .leading, spacing: 10) {
-          LazyVStack(alignment: .leading, spacing: 8) {
-            ForEach(transcript) { segment in
-              HStack(alignment: .top, spacing: 10) {
-                Text(timestamp(segment.startMilliseconds))
-                  .font(.caption2.monospacedDigit())
-                  .foregroundStyle(
-                    activeSegmentID == segment.id ? Color.primary : Color.secondary
-                  )
-                  .frame(minWidth: 42, alignment: .leading)
-                  .fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 4) {
-                  if segment.speaker != nil {
-                    Text(
-                      effectiveSpeakerName(
-                        segment.speaker,
-                        aliases: RecordingAnnotationsService.shared
-                          .annotations(for: recording.id).speakerAliases,
-                        personNames: model.settings.personNames,
-                        unknownSpeakerName: localizedSpeakerName(
-                          nil,
-                          language: model.settings.language
-                        )
-                      )
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                  }
-                  Text(segment.text)
-                    .font(.body)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-              }
-              .padding(.horizontal, 10)
-              .padding(.vertical, 9)
-              .frame(minHeight: 44)
-              .background(
-                activeSegmentID == segment.id ? Color.accentColor.opacity(0.14) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-              )
-              .contentShape(Rectangle())
-              .onTapGesture { seek(to: segment) }
-              .id(segment.id)
-              .accessibilityElement(children: .combine)
-              .accessibilityAddTraits(.isButton)
-              .accessibilityHint(
-                model.settings.language.localized("Play from this transcript position")
-              )
-              .accessibilityIdentifier("recording-transcript-segment-\(segment.id)")
-            }
+      }
+      if transcriptLoaded, transcriptError == nil {
+        if hasSpeakerAudio == false, !transcript.isEmpty {
+          Label("Only the transcript is available. You can still label its speakers.", systemImage: "text.quote")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        RecordingSpeakerMarking(recording: displayedRecording, transcript: transcript,
+          hasAudio: hasSpeakerAudio == true, duration: playbackTotalDuration, requestedPlayhead: $requestedMarkPlayhead,
+          editingAudioRange: $editingAudioRange, activeID: activeSegmentID,
+          onSeek: { seek(to: $0) },
+          onBeginEditing: { _ = transcriptFollowPolicy.handle(.manualScrollBegan) })
+          .id("recording-speaker-marking")
+          .onChange(of: editingAudioRange) {
+            if editingAudioRange { proxy.scrollTo("recording-speaker-marking", anchor: .top) }
           }
           .onChange(of: activeSegmentID) {
-            guard model.playingRecordingID == recording.id,
-              model.playbackIsPlaying
-            else { return }
-            let action = transcriptFollowPolicy.handle(.playbackPositionChanged)
-            performTranscriptFollowAction(action, using: proxy)
+            guard model.playingRecordingID == recording.id, model.playbackIsPlaying else { return }
+            performTranscriptFollowAction(transcriptFollowPolicy.handle(.playbackPositionChanged), using: proxy)
           }
-        }
       }
     }
     .padding(16)
@@ -653,11 +628,6 @@ struct RecordingDetailView: View {
     )
   }
 
-  private func timestamp(_ milliseconds: Int) -> String {
-    let seconds = max(0, milliseconds / 1_000)
-    return String(format: "%02d:%02d", seconds / 60, seconds % 60)
-  }
-
   private var isPlayingThisRecording: Bool {
     model.playingRecordingID == recording.id && model.playbackIsPlaying
   }
@@ -686,10 +656,6 @@ struct RecordingDetailView: View {
       return containing
     }
     return transcript.last { $0.startMilliseconds <= milliseconds }
-  }
-
-  private func seek(to segment: RealtimeTranscriptEvent) {
-    seek(to: TimeInterval(segment.startMilliseconds) / 1_000)
   }
 
   private func seek(to time: TimeInterval) {

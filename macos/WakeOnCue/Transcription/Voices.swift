@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import Observation
 import OSLog
@@ -10,11 +11,12 @@ nonisolated struct Voiceprint: Codable, Identifiable, Hashable, Sendable {
   var embedding: [Float]
   var samples: Int
   var lastHeard: Date
+  var sampleExcerpt: VoiceExcerpt? = nil
 }
 
 /// Voiceprints in the login keychain, never in the library or anywhere else.
 nonisolated enum VoiceprintKeychain {
-  private static let service = "com.deoooo.WakeOnCue.macos.voiceprints"
+  private static let service = (Bundle.main.bundleIdentifier ?? "com.deoooo.WakeOnCue.macos") + ".voiceprints"
 
   static func read<T: Decodable>(_ account: String, as type: T.Type) -> T? {
     let query: [String: Any] = [
@@ -26,16 +28,24 @@ nonisolated enum VoiceprintKeychain {
     return try? JSONDecoder().decode(type, from: data)
   }
 
-  static func write<T: Encodable>(_ value: T?, _ account: String) {
+  @discardableResult
+  static func write<T: Encodable>(_ value: T?, _ account: String) -> Bool {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
     ]
-    SecItemDelete(query as CFDictionary)
-    guard let value, let data = try? JSONEncoder().encode(value) else { return }
+    guard let value else {
+      let status = SecItemDelete(query as CFDictionary)
+      return status == errSecSuccess || status == errSecItemNotFound
+    }
+    guard let data = try? JSONEncoder().encode(value) else { return false }
+    let changes = [kSecValueData as String: data]
+    let status = SecItemUpdate(query as CFDictionary, changes as CFDictionary)
+    if status == errSecSuccess { return true }
+    guard status == errSecItemNotFound else { return false }
     var attributes = query
     attributes[kSecValueData as String] = data
     attributes[kSecAttrLabel as String] = "WakeOnCue 声纹"
-    SecItemAdd(attributes as CFDictionary, nil)
+    return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
   }
 }
 
@@ -57,8 +67,8 @@ final class Voices {
   /// sherpa-onnx's 3D-Speaker CAM++ model for Chinese and English, from its official release.
   nonisolated static let model = ReleaseFile(
     url: URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx")!,
-    bytes: 28_281_164,
-    sha256: "aa3cfc16963a10586a9393f5035d6d6b57e98d358b347f80c2a30bf4f00ceba2",
+    bytes: 28_281_165,
+    sha256: "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
     folder: "speaker-models")
 
   nonisolated static var modelFile: URL {
@@ -101,6 +111,10 @@ final class Voices {
   /// Unnamed speakers heard today, by label, for 区分说话人.
   @ObservationIgnored private var clustering = SpeakerClustering()
   @ObservationIgnored private var clusteringDay: Date?
+  private(set) var checkingHour: Date?
+  private(set) var previewing: VoiceExcerpt?
+  @ObservationIgnored private var previewEngine: AVAudioEngine?
+  @ObservationIgnored private var previewTask: Task<Void, Never>?
   @ObservationIgnored private var enrollmentAudio: EnrollmentBuffer?
 
   init(store: Store, preferences: Preferences, models: ASRModels, recorder: Recorder) {
@@ -317,37 +331,134 @@ final class Voices {
     VoiceprintKeychain.write(people, "people")
   }
 
-  /// "这是谁…": names this sentence's speaker. An unnamed 说话人 N is renamed across the day,
-  /// and with 记住声音 on, the voice is remembered for later recordings.
-  func name(_ sentence: Sentence, as name: String) async {
-    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !name.isEmpty else { return }
-    let day = Calendar.current.dateInterval(of: .day, for: sentence.start)!
-    if let old = sentence.speakerName, old.hasPrefix("说话人 ") {
-      store.renameSpeaker(old, to: name, in: day)
-      clustering.rename(old, to: name, day: day.start)
-    } else {
-      store.setSpeaker(id: sentence.id, speaker: sentence.speaker == .me ? .other : sentence.speaker, name: name)
-    }
-    guard preferences.rememberVoices, await prepareModel(), let embedding = await embedding(of: sentence) else { return }
-    if let index = people.firstIndex(where: { $0.name == name }) {
-      let person = people[index]
-      people[index].embedding = SpeakerEmbedder.normalized(zip(person.embedding, embedding).map {
-        ($0.0 * Float(person.samples) + $0.1) / Float(person.samples + 1)
-      })
-      people[index].samples += 1
+  func candidate(for sentence: Sentence) -> Voiceprint? {
+    guard preferences.rememberVoices, !sentence.manuallyLabeled, let id = sentence.candidateID else { return nil }
+    return people.first { $0.id == id }
+  }
+
+  func label(_ sentences: [Sentence], name: String?) throws {
+    try store.labelSpeakers(ids: sentences.map(\.id), name: name)
+    if let name, let index = people.firstIndex(where: { $0.name == name }),
+      sentences.contains(where: { $0.candidateID == people[index].id }) {
       people[index].lastHeard = .now
-    } else {
-      people.append(Voiceprint(name: name, embedding: embedding, samples: 1, lastHeard: .now))
+      savePeople()
     }
-    savePeople()
+    onSpeakersChanged?(Set(sentences.map { Calendar.current.hourStart($0.start) }).sorted())
+  }
+
+  /// Labels have already been saved when this runs, so an unavailable model or audio cannot lose the edit.
+  func remember(_ excerpt: VoiceExcerpt, as name: String) async -> String? {
+    guard preferences.rememberVoices else { return "已保存名字。请开启「记住声音」后再添加样本。" }
+    guard await prepareModel(), let embedder else { return "已保存名字。声音模型尚未就绪，未添加样本。" }
+    let pcm = await samples(for: excerpt)
+    guard let embedding = await Task.detached(priority: .utility, operation: { embedder.embedding(pcm) }).value else {
+      return "已保存名字。这段原音不足以提取声纹，请选择较长的单人片段。"
+    }
+    guard preferences.rememberVoices, !Task.isCancelled, available(excerpt) else { return "已保存名字，未添加声音样本。" }
+    var updated = people
+    if let index = updated.firstIndex(where: { $0.name == name }) {
+      let person = updated[index]
+      if person.sampleExcerpt != excerpt {
+        updated[index].embedding = SpeakerEmbedder.normalized(zip(person.embedding, embedding).map {
+          ($0.0 * Float(person.samples) + $0.1) / Float(person.samples + 1)
+        })
+        updated[index].samples += 1
+      }
+      updated[index].sampleExcerpt = excerpt
+      updated[index].lastHeard = .now
+    } else {
+      updated.append(Voiceprint(name: name, embedding: embedding, samples: 1, lastHeard: .now, sampleExcerpt: excerpt))
+    }
+    guard VoiceprintKeychain.write(updated, "people") else { return "已保存名字。钥匙串未能保存声音样本，请重试。" }
+    people = updated
+    let hour = Calendar.current.hourStart(excerpt.interval.start)
+    Task { await findCandidates(in: DateInterval(start: hour, duration: 3_600)) }
+    return nil
+  }
+
+  private func segments(for excerpt: VoiceExcerpt) -> [AudioSegment] {
+    guard excerpt.interval.duration > 0, store.marks(overlapping: excerpt.interval).isEmpty else { return [] }
+    return store.segments(overlapping: excerpt.interval).filter {
+      $0.channel == excerpt.channel && ($0.channel == .microphone || $0.source == excerpt.source)
+        && FileManager.default.fileExists(atPath: store.audioDirectory.appending(path: $0.path).path)
+    }
+  }
+
+  func available(_ excerpt: VoiceExcerpt) -> Bool { !segments(for: excerpt).isEmpty }
+
+  private func samples(for excerpt: VoiceExcerpt) async -> [Float] {
+    let segments = segments(for: excerpt)
+    let directory = store.audioDirectory
+    let start = excerpt.interval.start
+    let end = min(excerpt.interval.end, start.addingTimeInterval(30))
+    return await Task.detached(priority: .utility) {
+      Refiner.samples(from: segments, start: start, end: end, directory: directory)
+    }.value
+  }
+
+  func stopPreview() {
+    previewTask?.cancel()
+    previewEngine?.stop()
+    previewEngine = nil
+    previewing = nil
+  }
+
+  func preview(_ excerpt: VoiceExcerpt) {
+    let wasPlaying = previewing == excerpt
+    stopPreview()
+    guard !wasPlaying else { return }
+    previewing = excerpt
+    previewTask = Task {
+      let pcm = await samples(for: excerpt)
+      guard !Task.isCancelled, previewing == excerpt else { return }
+      guard !pcm.isEmpty, available(excerpt),
+        let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm.count)),
+        let samples = buffer.floatChannelData?[0] else { stopPreview(); return }
+      buffer.frameLength = buffer.frameCapacity
+      pcm.withUnsafeBufferPointer { samples.initialize(from: $0.baseAddress!, count: pcm.count) }
+      let engine = AVAudioEngine()
+      let node = AVAudioPlayerNode()
+      engine.attach(node)
+      engine.connect(node, to: engine.mainMixerNode, format: format)
+      do { try engine.start() } catch { stopPreview(); return }
+      previewEngine = engine
+      node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, weak engine] _ in
+        Task { @MainActor in
+          if let self, self.previewEngine === engine { self.stopPreview() }
+        }
+      }
+      node.play()
+    }
+  }
+
+  func findCandidates(in interval: DateInterval) async {
+    guard preferences.rememberVoices, !people.isEmpty, checkingHour == nil, await prepareModel() else { return }
+    checkingHour = interval.start
+    defer { checkingHour = nil }
+    for sentence in store.sentences(in: interval) where !sentence.manuallyLabeled {
+      guard preferences.rememberVoices, !Task.isCancelled else { return }
+      if let embedding = await embedding(of: sentence) { suggest(sentence, embedding: embedding) }
+    }
+  }
+
+  private func suggest(_ sentence: Sentence, embedding: [Float]) {
+    guard preferences.rememberVoices, !people.isEmpty, !sentence.manuallyLabeled else { return }
+    let matches = people.map { ($0, SpeakerEmbedder.similarity(embedding, $0.embedding)) }.sorted { $0.1 > $1.1 }
+    let best = matches.first
+    let candidate = best.flatMap { candidate -> UUID? in
+      guard candidate.1 >= Self.personThreshold, candidate.1 - (matches.dropFirst().first?.1 ?? -1) >= 0.05,
+        !sentence.rejectedCandidates.contains(candidate.0.id) else { return nil }
+      return candidate.0.id
+    }
+    store.proposeSpeaker(id: sentence.id, personID: candidate)
   }
 
   // MARK: Recognition
 
   /// A new microphone sentence; its speaker is checked once its audio is on disk.
   func enqueue(_ sentence: Sentence) {
-    guard sentence.channel == .microphone, isActive else { return }
+    guard isActive else { return }
     queue.append(sentence)
     guard !running else { return }
     running = true
@@ -364,47 +475,33 @@ final class Voices {
 
   private func embedding(of sentence: Sentence) async -> [Float]? {
     guard let embedder else { return nil }
-    let segments = store.segments(overlapping: DateInterval(start: sentence.start, end: max(sentence.end, sentence.start)))
-      .filter { $0.channel == sentence.channel }
-    let start = sentence.start
-    let end = sentence.end
-    return await Task.detached(priority: .utility) {
-      embedder.embedding(Refiner.samples(from: segments, start: start, end: end))
-    }.value
+    let pcm = await samples(for: VoiceExcerpt(sentence))
+    guard !pcm.isEmpty else { return nil }
+    return await Task.detached(priority: .utility) { embedder.embedding(pcm) }.value
   }
 
   /// Sets the sentence's speaker from its voice. Returns whether it changed.
   @discardableResult
   private func identify(_ sentence: Sentence) async -> Bool {
     // A name the user gave stays; only 我 / 他人 / 说话人 N are worked out here.
-    if let name = sentence.speakerName, !name.hasPrefix("说话人 ") { return false }
+    if sentence.manuallyLabeled { return false }
     guard reference != nil || preferences.splitSpeakers || preferences.rememberVoices || modelState == .ready else { return false }
     guard await prepareModel(), let embedding = await embedding(of: sentence) else { return false }
     return classify(sentence, embedding: embedding)
   }
 
   private func classify(_ sentence: Sentence, embedding: [Float]) -> Bool {
-    if let name = sentence.speakerName, !name.hasPrefix("说话人 ") { return false }
-    let seconds = sentence.end.timeIntervalSince(sentence.start)
+    if sentence.manuallyLabeled { return false }
+    suggest(sentence, embedding: embedding)
+    guard sentence.channel == .microphone else { return false }
     if let reference {
       if VoiceReference.isMe(embedding, reference: reference) { return set(sentence, .me, nil) }
     } else if sentence.speaker == .me {
-      // Without the user's voice, only the quieter voices already marked 他人 are looked at.
       return false
     }
-    var name: String?
-    if preferences.rememberVoices,
-      let best = people.max(by: { SpeakerEmbedder.similarity(embedding, $0.embedding) < SpeakerEmbedder.similarity(embedding, $1.embedding) }),
-      SpeakerEmbedder.similarity(embedding, best.embedding) >= Self.personThreshold
-    {
-      name = best.name
-      if let index = people.firstIndex(of: best) {
-        people[index].lastHeard = .now
-        savePeople()
-      }
-    } else if preferences.splitSpeakers {
-      name = cluster(embedding, day: Calendar.current.startOfDay(for: sentence.start), seconds: seconds)
-    }
+    let seconds = sentence.end.timeIntervalSince(sentence.start)
+    let name = preferences.splitSpeakers
+      ? cluster(embedding, day: Calendar.current.startOfDay(for: sentence.start), seconds: seconds) : nil
     return set(sentence, .other, name)
   }
 

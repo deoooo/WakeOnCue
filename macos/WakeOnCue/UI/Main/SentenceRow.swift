@@ -5,8 +5,10 @@ import SwiftUI
 struct SentenceRow: View {
   @Environment(AppModel.self) private var model
   let sentence: Sentence
+  let context: [Sentence]
   let highlighted: Bool
   let play: () -> Void
+  @State private var naming = false
   @State private var hovering = false
 
   var body: some View {
@@ -16,14 +18,30 @@ struct SentenceRow: View {
         .monospacedDigit()
         .foregroundStyle(.secondary)
         .frame(width: 62, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: play)
+        .help("从这句播放")
       VStack(alignment: .leading, spacing: 2) {
-        (Text(sentence.speakerLabel).fontWeight(.semibold) + Text(" · \(sentence.source)").foregroundStyle(.secondary))
-          .font(.caption)
+        HStack(spacing: 5) {
+          Button {
+            naming = true
+          } label: {
+            Label(model.voices.candidate(for: sentence).map { "可能是" + $0.name } ?? sentence.speakerLabel,
+                  systemImage: model.voices.candidate(for: sentence) == nil ? "person.crop.circle" : "person.crop.circle.badge.questionmark")
+          }
+          .buttonStyle(.link)
+          .help("标记或纠正说话人")
+          .popover(isPresented: $naming) { NameSpeakerSheet(sentence: sentence, context: context) }
+          Text("· \(sentence.source)").foregroundStyle(.secondary)
+        }.font(.caption)
         Text(sentence.text)
           .font(.system(size: 13))
           .lineSpacing(2)
           .textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+          .simultaneousGesture(TapGesture().onEnded(play))
+          .help("单击从这句播放，拖选可复制" + (sentence.refinedBy.map { "。由 \($0) 重新转录" } ?? ""))
       }
     }
     .padding(.vertical, 7)
@@ -32,19 +50,16 @@ struct SentenceRow: View {
       RoundedRectangle(cornerRadius: 8)
         .fill(highlighted ? Color.highlight : hovering ? Color.soft : .clear))
     .contentShape(Rectangle())
-    // A tap only fires when the pointer did not move, so a drag-selection never plays.
-    .simultaneousGesture(TapGesture().onEnded(play))
     .onHover { hovering = $0 }
     .contextMenu {
       Button("复制这句") {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(sentence.text, forType: .string)
       }
-      Button("这是谁…") { model.ui.namingSentence = sentence }
+      Button("这是谁…") { naming = true }
     }
-    .help("单击从这句播放，拖选可复制" + (sentence.refinedBy.map { "。由 \($0) 重新转录" } ?? ""))
-    .accessibilityElement(children: .combine)
-    .accessibilityAddTraits(.isButton)
+    .accessibilityElement(children: .contain)
+    .accessibilityAction(named: "标记说话人") { naming = true }
     .accessibilityAction(named: "从这句播放", play)
     .id(MainState.sentenceAnchor(sentence.id))
   }

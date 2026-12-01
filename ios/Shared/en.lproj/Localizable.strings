@@ -540,3 +540,45 @@
 
 /* iPhone redesign */
 "Review tab" = "Review";
+
+/* Time-based speaker labels */
+"Mark speaker" = "Mark speaker";
+"Only the transcript is available. You can still label its speakers." = "Only the transcript is available. You can still label its speakers.";
+"Mark a voice at the playhead" = "Mark a voice at the playhead";
+"Remember this voice" = "Remember this voice";
+"Start of selection" = "Start of selection";
+"End of selection" = "End of selection";
+"This passage" = "This passage";
+"Selected passages: %lld" = "Selected passages: %lld";
+"Add next passage" = "Add next passage";
+"Remove last passage" = "Remove last passage";
+"Sounds like %@" = "Sounds like %@";
+"Not this person" = "Not this person";
+"Play selection" = "Play selection";
+"Play saved sample" = "Play saved sample";
+"Remove label" = "Remove label";
+"Speaker name" = "Speaker name";
+"Saved voices" = "Saved voices";
+"Forget voice" = "Forget voice";
+"Forget this voice?" = "Forget this voice?";
+"Future recordings will no longer suggest %@. Existing labels stay in your recordings." = "Future recordings will no longer suggest %@. Existing labels stay in your recordings.";
+"Use at least 2 seconds of clear speech. Up to 12 seconds from the first selected passage are saved on this iPhone. First use downloads a 28 MB model." = "Use at least 2 seconds of clear speech. Up to 12 seconds from the first selected passage are saved on this iPhone. First use downloads a 28 MB model.";
+"Could not update speaker" = "Could not update speaker";
+"Replacing the transcript can change its original speaker groups. Your time-based speaker labels stay with the recording." = "Replacing the transcript can change its original speaker groups. Your time-based speaker labels stay with the recording.";
+"Select a passage with available audio." = "Select a passage with available audio.";
+"Choose at least two seconds of clear speech from one person." = "Choose at least two seconds of clear speech from one person.";
+"Enter a speaker name." = "Enter a speaker name.";
+"The voice model could not be opened. Try remembering the voice again." = "The voice model could not be opened. Try remembering the voice again.";
+"The voice model could not be downloaded. Check your connection and try again." = "The voice model could not be downloaded. Check your connection and try again.";
+"The downloaded voice model could not be verified. Try again." = "The downloaded voice model could not be verified. Try again.";
+"Choose at least 2 seconds to remember a voice." = "Choose at least 2 seconds to remember a voice.";
+"Confirm speaker" = "Confirm speaker";
+"Edit speaker label" = "Edit speaker label";
+"Stop preview" = "Stop preview";
+"Sample: %@" = "Sample: %@";
+"Review suggested speakers" = "Review suggested speakers";
+"Label individual passages" = "Label individual passages";
+"Choose a time range within this recording." = "Choose a time range within this recording.";
+"Speaker label saved. Could not remember the voice: %@" = "Speaker label saved. Could not remember the voice: %@";
+"A speaker label could not sync because the original passage was deleted or made private on the Mac." = "A speaker label could not sync because the original passage was deleted or made private on the Mac.";
+"Play %@, %@" = "Play %@, %@";

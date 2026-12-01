@@ -538,10 +538,10 @@ final class Refiner {
   }
 
   /// 16 kHz mono samples between `start` and `end`, read from the segment files.
-  nonisolated static func samples(from segments: [AudioSegment], start: Date, end: Date) -> [Float] {
+  nonisolated static func samples(from segments: [AudioSegment], start: Date, end: Date, directory: URL = Store.audioDirectory) -> [Float] {
     var samples: [Float] = []
     for segment in segments.sorted(by: { $0.start < $1.start }) {
-      guard let file = try? AVAudioFile(forReading: Store.audioDirectory.appending(path: segment.path)) else { continue }
+      guard let file = try? AVAudioFile(forReading: directory.appending(path: segment.path)) else { continue }
       let rate = file.processingFormat.sampleRate
       let from = AVAudioFramePosition(max(0, start.timeIntervalSince(segment.start)) * rate)
       let to = min(file.length, AVAudioFramePosition(max(0, end.timeIntervalSince(segment.start)) * rate))

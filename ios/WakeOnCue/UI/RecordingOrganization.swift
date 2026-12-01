@@ -230,7 +230,7 @@ struct RecordingOrganizationSection: View {
   private var speakerClusters: [RealtimeSpeaker] {
     var known: [String: RealtimeSpeaker] = [:]
     for segment in transcript {
-      guard let speaker = segment.speaker, speaker.clusterID != "speaker_unknown" else { continue }
+      guard let speaker = segment.speaker, !["speaker_unknown", "mac-other", "mac-me"].contains(speaker.clusterID) else { continue }
       known[speaker.clusterID] = known[speaker.clusterID] ?? speaker
     }
     return known.values.sorted {
@@ -278,7 +278,8 @@ struct RecordingOrganizationSection: View {
     UIPasteboard.general.string = RecordingTranscriptExporter.plainText(
       transcript: transcript,
       speakerAliases: annotations.speakerAliases,
-      personNames: model.settings.personNames
+      personNames: model.settings.personNames,
+      speakerMarks: annotations.speakerMarks
     )
     copied = true
     Task { @MainActor in
@@ -296,7 +297,8 @@ struct RecordingOrganizationSection: View {
           speakerAliases: annotations.speakerAliases,
           personNames: model.settings.personNames,
           format: format,
-          directory: RecordingFileLayout.transcriptExportDirectory(recordingID: recording.id)
+          directory: RecordingFileLayout.transcriptExportDirectory(recordingID: recording.id),
+          speakerMarks: annotations.speakerMarks
         )
       )
     } catch {

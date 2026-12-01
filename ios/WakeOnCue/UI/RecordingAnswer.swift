@@ -47,11 +47,12 @@ final class RecordingAnswerState {
   }
 
   private static func speakerName(for citation: RecordingCitation, model: AppModel) -> String? {
+    let annotations = RecordingAnnotationsService.shared.annotations(for: citation.recording.id)
+    if let mark = annotations.speakerMark(for: SpeakerTimeRange(citation.segment)) { return mark.name }
     guard citation.segment.speaker != nil else { return nil }
     return effectiveSpeakerName(
       citation.segment.speaker,
-      aliases: RecordingAnnotationsService.shared
-        .annotations(for: citation.recording.id).speakerAliases,
+      aliases: annotations.speakerAliases,
       personNames: model.settings.personNames,
       unknownSpeakerName: localizedSpeakerName(nil, language: model.settings.language)
     )

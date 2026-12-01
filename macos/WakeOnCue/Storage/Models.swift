@@ -43,6 +43,15 @@ nonisolated struct Sentence: Identifiable, Hashable, Sendable {
   /// The model that checked this sentence and chose to keep the live text.
   var refineCheckedBy: String? = nil
 
+  var manuallyLabeled = false
+  var originalSpeakerGroup: String? = nil
+  var candidateID: UUID? = nil
+  var rejectedCandidates: [UUID] = []
+
+  var anonymousGroup: String? {
+    originalSpeakerGroup ?? (!manuallyLabeled && speakerName?.hasPrefix("说话人 ") == true ? speakerName : nil)
+  }
+
   /// What to show as the speaker: the name when known, otherwise 我 / 他人.
   var speakerLabel: String { speakerName ?? speaker.label }
 }
@@ -54,6 +63,30 @@ nonisolated struct AudioSegment: Identifiable, Hashable, Sendable {
   var end: Date
   var path: String
   var source: String
+}
+
+/// A reference to a stretch of audio in the library. It contains no voiceprint.
+nonisolated struct VoiceExcerpt: Codable, Hashable, Sendable {
+  var interval: DateInterval
+  var channel: AudioChannel
+  var source: String
+
+  init(interval: DateInterval, channel: AudioChannel, source: String) {
+    self.interval = interval
+    self.channel = channel
+    self.source = source
+  }
+
+  init(_ sentence: Sentence) {
+    self.init(interval: DateInterval(start: sentence.start, end: max(sentence.start, sentence.end)),
+              channel: sentence.channel, source: sentence.source)
+  }
+}
+
+nonisolated struct VoiceRangeLabel: Identifiable, Hashable {
+  var id: UUID
+  var excerpt: VoiceExcerpt
+  var name: String
 }
 
 /// A time range the user marked private or deleted. Deleted ranges stay restorable for 30 days.

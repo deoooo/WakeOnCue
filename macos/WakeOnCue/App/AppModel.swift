@@ -50,6 +50,7 @@ final class AppModel {
       transcription?.setSentencesRetranscribed($0 != nil)
     }
     voices = Voices(store: store, preferences: preferences, models: models, recorder: recorder)
+    merger.onSentence = { [weak voices] sentence in voices?.enqueue(sentence) }
     summaries.knowsMyVoice = { [weak voices] in voices?.knowsMyVoice ?? false }
     // Once the user's voice is known, the hours whose speakers changed are summarized again.
     voices.onSpeakersChanged = { [weak self] hours in
@@ -185,6 +186,7 @@ final class AppModel {
 
   func setPrivate(_ hour: DateInterval, _ isPrivate: Bool) {
     if isPrivate {
+      if voices.previewing?.interval.intersects(hour) == true { voices.stopPreview() }
       store.addMark(.privateRange, start: hour.start, end: hour.end)
       ui.expandedHours.remove(hour.start)
       if let position = player.position, hour.contains(position) { player.stop() }
@@ -215,6 +217,7 @@ final class AppModel {
   }
 
   func delete(_ interval: DateInterval) {
+    if voices.previewing?.interval.intersects(interval) == true { voices.stopPreview() }
     store.addMark(.deleted, start: interval.start, end: interval.end)
     ui.expandedHours.remove(interval.start)
     if let position = player.position, interval.contains(position) { player.stop() }
@@ -233,6 +236,9 @@ final class AppModel {
     switch edit.kind {
     case .delete: delete(interval)
     case .restore: undoDelete(interval)
+    case .speaker:
+      let hours = Set(store.sentences(ids: edit.sentenceIDs ?? []).map { Calendar.current.hourStart($0.start) })
+      voices.onSpeakersChanged?(Array(hours))
     case .rename:
       store.setConversationTitle(id: edit.conversationID, day: ConversationBuilder.dayKey(edit.start), title: edit.value)
     }

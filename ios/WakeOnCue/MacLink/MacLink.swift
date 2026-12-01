@@ -278,11 +278,13 @@ final class MacUploader {
   private(set) var status: Status = .idle
   private(set) var pending = MacOutbox.items().count
   private var running = false
+  private var activeConnection: NWConnection?
   /// Decides, per recording on this iPhone, whether its audio may go to the Mac. Unset, all goes.
   var disposition: (@MainActor @Sendable (String) async -> MacOutbox.Disposition)?
   /// Applies the Mac's conversations to this iPhone's recordings. Unset, nothing is pulled.
   var libraryImporter: (@MainActor () -> MacLibraryImporter?)?
   /// Conversations that arrived or changed, to refresh the screens and summarize them.
+  var onSpeakerEditConflict: (@MainActor () -> Void)?
   var onLibraryChanged: (@MainActor ([RecordingRecord]) async -> Void)?
   /// Audio downloads stopped because this iPhone is nearly full.
   private(set) var audioPausedForSpace = false
@@ -293,6 +295,7 @@ final class MacUploader {
   let flow = MacPairingFlow()
 
   init() {
+    if let pairing { MacLibraryState.bindLegacyLibrary(to: pairing.macID) }
     flow.uploader = self
   }
 
@@ -311,6 +314,8 @@ final class MacUploader {
     var pairing = candidate
     pairing.macName = macName
     pairing.needsRepair = false
+    MacLibraryState.bindLegacyLibrary(to: self.pairing?.macID)
+    activeConnection?.cancel()
     MacPairing.save(pairing)
     self.pairing = pairing
     status = .idle
@@ -319,9 +324,10 @@ final class MacUploader {
   }
 
   func unpair() {
+    MacLibraryState.bindLegacyLibrary(to: pairing?.macID)
+    activeConnection?.cancel()
     MacPairing.save(nil)
     MacOutbox.removeAll()
-    MacLibraryState.reset()
     pairing = nil
     pending = 0
     status = .idle
@@ -334,19 +340,25 @@ final class MacUploader {
 
   /// Sends everything in the outbox. Safe to call often; one run at a time.
   func sync() async {
-    guard !running else { return }
+    guard !running, var pairing, !pairing.needsRepair else { return }
+    let importer = libraryImporter?()
+    let samePairing = { self.pairing?.identity == pairing.identity && self.pairing?.macID == pairing.macID }
     running = true
     // Locking the iPhone mid-download would suspend the connection; ask for time to finish.
     let backgroundTime = BackgroundTime.begin(name: "Sync with Mac")
     defer {
       running = false
+      activeConnection = nil
       backgroundTime.end()
+      if self.pairing != nil, !samePairing() { Task { await sync() } }
     }
     pending = await sendableItems().count
-    guard var pairing, !pairing.needsRepair else { return }
+    guard samePairing() else { return }
     do {
       let channel = try await connect(pairing)
       defer { channel.connection.cancel() }
+      guard samePairing() else { return }
+      activeConnection = channel.connection
       try await channel.send(.hello(deviceID: pairing.identity, deviceName: Self.deviceName, protocolVersion: SyncProtocol.version))
       let first = try await channel.receive().0
       guard case .welcome(let macName, let accepting, let drop, let features) = first else {
@@ -382,19 +394,21 @@ final class MacUploader {
         }
       }
       // The Mac's conversations come back whether or not it takes this iPhone's audio.
-      if features?.contains(SyncProtocol.Feature.library) == true, let importer = libraryImporter?() {
-        try await sendEdits(over: channel)
+      if features?.contains(SyncProtocol.Feature.library) == true, let importer, importer.pairedMacID == pairing.macID {
+        try await sendEdits(over: channel, macID: pairing.macID, supportsSpeakerLabels: features?.contains(SyncProtocol.Feature.speakerLabels) == true)
         try await pullLibrary(over: channel, importer: importer)
         if MacAudioPlacement.current == .both {
           try await downloadAudio(over: channel, importer: importer)
         }
       }
       try? await channel.send(.bye)
+      guard samePairing() else { return }
       pairing.lastSync = .now
       MacPairing.save(pairing)
       self.pairing = pairing
       status = accepting ? .idle : .failed(AppLanguage.localized("Forwarding is turned off on the Mac."))
     } catch MacLinkError.refusedKey {
+      guard samePairing() else { return }
       pairing.needsRepair = true
       MacPairing.save(pairing)
       self.pairing = pairing
@@ -470,29 +484,34 @@ final class MacUploader {
 
   // MARK: The Mac's conversations
 
-  private func sendEdits(over channel: SyncChannel) async throws {
-    let edits = MacLibraryState.pendingEdits
-    guard !edits.isEmpty else { return }
-    try await channel.send(.edits(edits))
-    switch try await channel.receive().0 {
-    case .editsStored(let ids):
-      MacLibraryState.removeEdits(ids: ids)
-      Self.logger.notice("The Mac applied \(ids.count) edits")
-    case .failure(_, let reason, _):
-      throw MacLinkError.refused(reason)
-    default:
-      throw MacLinkError.unexpected
+  private func sendEdits(over channel: SyncChannel, macID: String, supportsSpeakerLabels: Bool) async throws {
+    let edits = MacLibraryState.pendingEdits(for: macID).filter { $0.kind != .speaker || supportsSpeakerLabels }
+    // A speaker edit can hold several sentence IDs. Bound the header independently of the
+    // number of edits accumulated while the phone was offline.
+    for edit in edits {
+      try await channel.send(.edits([edit]))
+      switch try await channel.receive().0 {
+      case .editsStored(let ids):
+        MacLibraryState.removeEdits(ids: ids, macID: macID)
+      case .failure(_, _, false) where edit.kind == .speaker:
+        MacLibraryState.removeEdits(ids: [edit.id], macID: macID)
+        onSpeakerEditConflict?()
+      case .failure(_, let reason, _):
+        throw MacLinkError.refused(reason)
+      default:
+        throw MacLinkError.unexpected
+      }
     }
   }
 
   /// Asks for changed days until the Mac has no more, applying each as it arrives.
   private func pullLibrary(over channel: SyncChannel, importer: MacLibraryImporter) async throws {
-    MacLibraryState.refetchIfFormatChanged()
+    MacLibraryState.refetchIfFormatChanged(for: importer.pairedMacID)
     var changed: [RecordingRecord] = []
     var received = 0
     var more = true
     while more {
-      let known = try JSONEncoder.sync.encode(MacLibraryState.days)
+      let known = try JSONEncoder.sync.encode(MacLibraryState.days(for: importer.pairedMacID))
       try await channel.send(.libraryPull(bodyLength: known.count), body: known)
       receiving: while true {
         let (message, body) = try await channel.receive()
@@ -538,7 +557,8 @@ final class MacUploader {
 
   /// Downloads one conversation's audio now, for playing it while it is not on this iPhone.
   func downloadAudioNow(for recording: RecordingRecord) async throws -> URL {
-    guard let pairing, !pairing.needsRepair, let conversationID = MacConversation.conversationID(of: recording) else {
+    guard let pairing, !pairing.needsRepair, MacConversation.owner(of: recording) == pairing.macID,
+      let conversationID = MacConversation.conversationID(of: recording) else {
       throw MacLinkError.notFound
     }
     let url = try RecordingFileLayout().downloadedAudioURL(recordingID: recording.id)

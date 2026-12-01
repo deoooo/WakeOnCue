@@ -189,6 +189,21 @@ public struct RealtimeSpeaker: Codable, Equatable, Sendable {
   }
 }
 
+/// Original utterances retained when the phone groups a Mac transcript into reading paragraphs.
+public struct MacTranscriptLine: Codable, Equatable, Sendable {
+  public var id: Int64
+  public var startMS: Int
+  public var endMS: Int
+  public var text: String
+
+  public init(id: Int64, startMS: Int, endMS: Int, text: String) {
+    self.id = id
+    self.startMS = startMS
+    self.endMS = endMS
+    self.text = text
+  }
+}
+
 public struct RealtimeTranscriptEvent: Codable, Equatable, Identifiable, Sendable {
   public let protocolVersion: Int
   public let type: String
@@ -200,6 +215,18 @@ public struct RealtimeTranscriptEvent: Codable, Equatable, Identifiable, Sendabl
   public let text: String
   public let isFinal: Bool
   public let speaker: RealtimeSpeaker?
+  /// Source sentences for a paragraph imported from the paired Mac.
+  public let macSentenceIDs: [Int64]?
+  public let macLines: [MacTranscriptLine]?
+
+  public var individualSentences: [Self] {
+    guard let macLines, macLines.count > 1 else { return [self] }
+    return macLines.map { line in
+      Self(recordingID: recordingID, segmentID: "mac_\(line.id)", revision: revision,
+        startMilliseconds: line.startMS, endMilliseconds: line.endMS, text: line.text,
+        isFinal: isFinal, speaker: speaker, channel: channel, macSentenceIDs: [line.id])
+    }
+  }
   /// Set by the Gateway for sessions opened with a channel; segment IDs are unique per channel.
   public let channel: RealtimeAudioChannel?
 
@@ -216,7 +243,9 @@ public struct RealtimeTranscriptEvent: Codable, Equatable, Identifiable, Sendabl
     text: String,
     isFinal: Bool,
     speaker: RealtimeSpeaker?,
-    channel: RealtimeAudioChannel? = nil
+    channel: RealtimeAudioChannel? = nil,
+    macSentenceIDs: [Int64]? = nil,
+    macLines: [MacTranscriptLine]? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.type = type
@@ -229,6 +258,8 @@ public struct RealtimeTranscriptEvent: Codable, Equatable, Identifiable, Sendabl
     self.isFinal = isFinal
     self.speaker = speaker
     self.channel = channel
+    self.macSentenceIDs = macSentenceIDs
+    self.macLines = macLines
   }
 
   enum CodingKeys: String, CodingKey {
@@ -243,6 +274,8 @@ public struct RealtimeTranscriptEvent: Codable, Equatable, Identifiable, Sendabl
     case isFinal = "is_final"
     case speaker
     case channel
+    case macSentenceIDs = "mac_sentence_ids"
+    case macLines = "mac_lines"
   }
 }
 

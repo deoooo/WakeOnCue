@@ -27,6 +27,107 @@ final class ProductExperienceUITests: XCTestCase {
   }
 
   @MainActor
+  private func speakerFixture(_ id: String, language: String = "en") -> XCUIApplication {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchEnvironment["WAKEONCUE_EXPERIENCE_FIXTURES"] = "1"
+    app.launchEnvironment["WAKEONCUE_SPEAKER_FIXTURES"] = "1"
+    app.launchEnvironment["WAKEONCUE_UI_TEST_LANGUAGE"] = language
+    app.launch()
+    app.openTab(language == "zh-Hans" ? "搜索" : "Search")
+    let row = app.buttons["library-recording-\(id)"]
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    row.tap()
+    return app
+  }
+
+  @MainActor
+  func testLabelTextOnlyArchiveAndKeepSelectionScoped() {
+    let app = speakerFixture("speaker-text-only")
+    app.openTranscriptPage()
+    let first = app.buttons["mark-speaker-voice-0"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    first.tap()
+    XCTAssertFalse(app.switches["remember-speaker-voice"].exists)
+    app.buttons["speaker-add-next"].tap()
+    let textEvidence = XCTAttachment(screenshot: app.screenshot())
+    textEvidence.name = "Historical transcript speaker selection"
+    textEvidence.lifetime = .keepAlways
+    add(textEvidence)
+    let field = app.textFields["speaker-mark-name"]
+    field.tap()
+    if let old = field.value as? String, old != "Speaker name" {
+      field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+    }
+    field.typeText("Riley\n")
+    app.buttons["save-speaker-mark"].tap()
+    let renamed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Riley'"), object: first)
+    XCTAssertEqual(XCTWaiter.wait(for: [renamed], timeout: 5), .completed)
+    XCTAssertEqual(app.buttons["mark-speaker-voice-1"].label, "Riley")
+    XCTAssertEqual(app.buttons["mark-speaker-voice-2"].label, "Mark speaker")
+  }
+
+  @MainActor
+  func testUntimedPassagesAtTheSamePositionStayIndependent() {
+    let app = speakerFixture("speaker-untimed")
+    app.openTranscriptPage()
+    let first = app.buttons["mark-speaker-voice-0"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    first.tap()
+    XCTAssertFalse(app.buttons["speaker-preview-selection"].exists)
+    XCTAssertFalse(app.switches["remember-speaker-voice"].exists)
+    app.buttons["speaker-choice-Me"].tap()
+    app.buttons["save-speaker-mark"].tap()
+    let renamed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Me'"), object: first)
+    XCTAssertEqual(XCTWaiter.wait(for: [renamed], timeout: 5), .completed)
+    XCTAssertEqual(app.buttons["mark-speaker-voice-1"].label, "Mark speaker")
+  }
+
+  @MainActor
+  func testImportedParagraphMarksOnlyOneOriginalSentence() {
+    let app = speakerFixture("speaker-paragraph")
+    app.openTranscriptPage()
+    let first = app.buttons["mark-speaker-mac_701"]
+    let second = app.buttons["mark-speaker-mac_702"]
+    XCTAssertTrue(first.waitForExistence(timeout: 10))
+    if !second.exists { first.tap() }
+    XCTAssertTrue(second.waitForExistence(timeout: 5))
+    first.tap()
+    app.buttons["speaker-choice-Me"].tap()
+    app.buttons["save-speaker-mark"].tap()
+    let renamed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Me'"), object: first)
+    XCTAssertEqual(XCTWaiter.wait(for: [renamed], timeout: 5), .completed)
+    XCTAssertEqual(second.label, "Someone else")
+  }
+
+  @MainActor
+  func testMarkRangeFromPlayerWithoutTranscript() {
+    let app = speakerFixture("speaker-audio-only", language: "zh-Hans")
+    let mark = app.buttons["mark-speaker-at-playhead"]
+    XCTAssertTrue(mark.waitForExistence(timeout: 10))
+    mark.tap()
+    let end = app.sliders["speaker-range-end"]
+    XCTAssertTrue(end.waitForExistence(timeout: 5))
+    end.adjust(toNormalizedSliderPosition: 0.2)
+    app.buttons["speaker-preview-selection"].tap()
+    let stop = app.buttons["停止试听"]
+    XCTAssertTrue(stop.waitForExistence(timeout: 5))
+    stop.tap()
+    app.buttons["speaker-choice-我"].tap()
+    let save = app.buttons["save-speaker-mark"]
+    for _ in 0..<4 where !save.isHittable { app.swipeUp() }
+    save.tap()
+    let saved = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'saved-speaker-range-' AND label CONTAINS %@", "我")).firstMatch
+    XCTAssertTrue(saved.waitForExistence(timeout: 5))
+    saved.tap()
+    XCTAssertEqual(app.textFields["speaker-mark-name"].value as? String, "我")
+    let audioEvidence = XCTAttachment(screenshot: app.screenshot())
+    audioEvidence.name = "Audio range speaker label"
+    audioEvidence.lifetime = .keepAlways
+    add(audioEvidence)
+  }
+
+  @MainActor
   func testCompleteLibrarySearchFindsOlderTranscript() throws {
     let app = launch()
     app.openTab("Search")

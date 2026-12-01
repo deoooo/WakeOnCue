@@ -152,6 +152,86 @@ final class RecordingAnnotationsTests: XCTestCase {
     )
   }
 
+  @MainActor
+  func testOldRecordingCanBeMarkedAndRetranscribedWithoutRelabelingItsNeighbour() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let directory = root.appending(path: "recordings/old")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let old = #"{"version":1,"bookmarks":[],"speakerAliases":{"s":"原来的别名"},"updatedAt":"2025-01-01T00:00:00Z"}"#
+    try Data(old.utf8).write(to: directory.appending(path: "annotations.json"))
+    let service = RecordingAnnotationsService(rootDirectory: root)
+    let first = SpeakerTimeRange(startMS: 0, endMS: 4000)
+    let next = SpeakerTimeRange(startMS: 4000, endMS: 7900)
+    try service.setSpeakerMarks(recordingID: "old", ranges: [first], name: "林岚")
+    try service.setSpeakerMarks(recordingID: "old", ranges: [next], name: "周店长")
+    try service.rejectSpeaker(recordingID: "old", range: next, name: "林岚")
+    let reopened = try RecordingAnnotationsService(rootDirectory: root).reload(recordingID: "old")
+    XCTAssertEqual(reopened.speakerAliases["s"], "原来的别名")
+    XCTAssertEqual(reopened.speakerMark(for: SpeakerTimeRange(startMS: 300, endMS: 3700))?.name, "林岚")
+    XCTAssertNil(reopened.speakerMark(for: SpeakerTimeRange(startMS: 2000, endMS: 6000)))
+    XCTAssertTrue(reopened.rejects("林岚", at: next))
+    let segment = RealtimeTranscriptEvent(recordingID: "old", segmentID: "new-asr-id", revision: 2,
+      startMilliseconds: 300, endMilliseconds: 3700, text: "好。", isFinal: true, speaker: nil)
+    XCTAssertEqual(RecordingTranscriptExporter.plainText(transcript: [segment], speakerAliases: [:],
+      speakerMarks: reopened.speakerMarks), "[00:00] 林岚: 好。")
+    let trimmed = SpeakerTimeRange(startMS: 400, endMS: 3200)
+    try service.setSpeakerMarks(recordingID: "old", ranges: [trimmed], name: "陈工", replacing: first)
+    XCTAssertEqual(try service.reload(recordingID: "old").speakerMarks.map(\.range), [trimmed, next])
+    XCTAssertThrowsError(try service.setSpeakerMarks(recordingID: "old", ranges: [.init(startMS: 1, endMS: 1)], name: "我"))
+  }
+
+  @MainActor
+  func testCorrectionsReplaceShiftedAnchorsAndOnlySplitTheSelectedPartOfALongerMark() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = RecordingAnnotationsService(rootDirectory: root)
+    let original = SpeakerTimeRange(startMS: 0, endMS: 4000)
+    let shifted = SpeakerTimeRange(startMS: 300, endMS: 3700)
+    try service.setSpeakerMarks(recordingID: "old", ranges: [original], name: "A")
+    try service.setSpeakerMarks(recordingID: "old", ranges: [shifted], name: "B")
+    XCTAssertEqual(service.annotations(for: "old").speakerMark(for: original)?.name, "B")
+    let part = SpeakerTimeRange(startMS: 1000, endMS: 2000)
+    try service.setSpeakerMarks(recordingID: "old", ranges: [part], name: nil)
+    let marks = service.annotations(for: "old")
+    XCTAssertNil(marks.speakerMark(for: part))
+    XCTAssertEqual(marks.speakerMark(for: .init(startMS: 2100, endMS: 3600))?.name, "B")
+  }
+
+  @MainActor
+  func testSimultaneousMacUtterancesKeepSeparateNamesAndSelections() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = RecordingAnnotationsService(rootDirectory: root)
+    func range(_ id: Int64) -> SpeakerTimeRange {
+      SpeakerTimeRange(RealtimeTranscriptEvent(recordingID: "mac", segmentID: "mac_\(id)", revision: 1,
+        startMilliseconds: 300, endMilliseconds: 4400, text: "收到。", isFinal: true, speaker: nil, macSentenceIDs: [id]))
+    }
+    try service.setSpeakerMarks(recordingID: "mac", ranges: [range(7)], name: "林岚")
+    XCTAssertNil(service.annotations(for: "mac").speakerMark(for: range(9)))
+    try service.setSpeakerMarks(recordingID: "mac", ranges: [range(9)], name: "陈工")
+    XCTAssertEqual(service.annotations(for: "mac").speakerMark(for: range(7))?.name, "林岚")
+    try service.setSpeakerMarks(recordingID: "mac", ranges: [range(7)], name: nil)
+    XCTAssertNil(service.annotations(for: "mac").speakerMark(for: range(7)))
+    XCTAssertEqual(try service.reload(recordingID: "mac").speakerMark(for: range(9))?.name, "陈工")
+  }
+
+  @MainActor
+  func testUntimedUtterancesAtSamePositionCanBeLabeledIndependently() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let service = RecordingAnnotationsService(rootDirectory: root)
+    func utterance(_ id: String, _ words: String) -> SpeakerTimeRange {
+      SpeakerTimeRange(RealtimeTranscriptEvent(recordingID: "old", segmentID: id, revision: 1,
+        startMilliseconds: 0, endMilliseconds: 0, text: words, isFinal: true, speaker: nil))
+    }
+    try service.setSpeakerMarks(recordingID: "old", ranges: [utterance("1", "开会")], name: "林岚")
+    let stored = try service.reload(recordingID: "old")
+    XCTAssertEqual(stored.speakerMark(for: utterance("1", "开会"))?.name, "林岚")
+    XCTAssertNil(stored.speakerMark(for: utterance("2", "散会")))
+    XCTAssertNil(stored.speakerMark(for: utterance("1", "重转后换了段落")))
+  }
+
   private func segment(
     id: String,
     start: Int,

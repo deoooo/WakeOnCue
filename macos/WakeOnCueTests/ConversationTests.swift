@@ -13,6 +13,34 @@ struct ConversationTests {
              speaker: .me, source: source, text: text)
   }
 
+  @Test func phoneCorrectionUsesSourceSentenceAndRetriedEditCannotUndoLaterCorrection() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try Store(directory: directory)
+    let ids = [0, 8].map { offset in
+      store.insertSentence(start: start.addingTimeInterval(Double(offset)), end: start.addingTimeInterval(Double(offset + 4)),
+        channel: .microphone, speaker: .other, source: "Mac", text: "我们周五下午核对门店反馈")
+    }
+    let library = ConversationLibrary(store: store, device: "test-phone")
+    let before = library.dayDigests()
+    let edit = SyncProtocol.LibraryEdit(id: UUID().uuidString, conversationID: "previous-cut",
+      start: start, end: start.addingTimeInterval(15), kind: .speaker, value: "小林", madeAt: start, sentenceIDs: [ids[1]])
+    #expect(try library.applySpeakerEdit(edit) == .applied)
+    #expect(library.dayDigests() != before)
+    let lines = library.day(ConversationBuilder.dayKey(start)).conversations.flatMap(\.sentences)
+    #expect(lines.map(\.manual) == [false, true])
+    #expect(lines.map(\.name) == [nil, "小林"])
+    try store.labelSpeakers(ids: [ids[1]], name: "周店长")
+    #expect(try library.applySpeakerEdit(edit) == .alreadyApplied)
+    #expect(store.sentences(ids: [ids[1]]).first?.speakerLabel == "周店长")
+    try store.labelSpeakers(ids: [ids[1]], name: "Me")
+    #expect(store.sentences(ids: [ids[1]]).first?.speaker == .me)
+    var stale = edit
+    stale.id = UUID().uuidString
+    stale.end = start.addingTimeInterval(4)
+    #expect(try library.applySpeakerEdit(stale) == .unavailable)
+  }
+
   @Test func silenceLongerThanTheGapStartsANewConversation() {
     let sentences = [
       sentence(1, 0, 5, "第一段对话的开头一句"), sentence(2, 60, 70), sentence(3, 70 + 179, 260),

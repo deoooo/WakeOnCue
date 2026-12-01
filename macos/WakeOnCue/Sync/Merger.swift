@@ -30,6 +30,7 @@ final class Merger {
   @ObservationIgnored private let preferences: Preferences
   @ObservationIgnored private let summaries: Summaries
   @ObservationIgnored private var running = false
+  @ObservationIgnored var onSentence: (@MainActor @Sendable (Sentence) -> Void)?
   @ObservationIgnored private var transcribers: [LiveTranscriber] = []
 
   init(store: Store, preferences: Preferences, summaries: Summaries) {
@@ -188,12 +189,14 @@ final class Merger {
     store.finishSegment(id: id, end: end, source: label)
 
     let store = store
+    let onSentence = onSentence
     let transcriber = LiveTranscriber(
       channel: .remote,
       onSentence: { sentence in
         Task { @MainActor in
           // The Watch and the iPhone are with the user, so their voice is "我" by default.
-          store.insertSentence(start: sentence.start, end: sentence.end, channel: .remote, speaker: .me, source: label, text: sentence.text)
+          let id = store.insertSentence(start: sentence.start, end: sentence.end, channel: .remote, speaker: .me, source: label, text: sentence.text)
+          if let stored = store.sentences(ids: [id]).first { onSentence?(stored) }
         }
       },
       onVolatile: { _ in })

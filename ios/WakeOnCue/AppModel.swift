@@ -97,6 +97,13 @@ final class AppModel {
   private(set) var retranscriptionProgress = 0.0
   private(set) var retranscriptionStatusMessage: String?
   private(set) var transcriptVersion = 0
+  private(set) var voiceSamplesRevision = 0
+  private(set) var isSpeakerPreviewPlaying = false
+  private(set) var speakerNames: [String] = []
+  @ObservationIgnored private var speakerPreviewPlayer: AVAudioPlayer?
+  @ObservationIgnored private var speakerPreviewRecordingID: String?
+  @ObservationIgnored private var speakerPreviewStop: Task<Void, Never>?
+  @ObservationIgnored private var speakerPreviewRevision = 0
   /// Recordings being transcribed or summarized on this iPhone.
   private(set) var onDeviceProcessingRecordingIDs: Set<String> = []
   /// Changes when recordings leave or return to the library, or their titles change.
@@ -155,8 +162,12 @@ final class AppModel {
     macUploader.disposition = { [library] recordingID in
       await library.macForwardingDisposition(recordingID: recordingID)
     }
-    macUploader.libraryImporter = { [store, fileLayout, library] in
-      MacLibraryImporter(store: store, layout: fileLayout, library: library)
+    macUploader.libraryImporter = { [store, fileLayout, library, weak macUploader] in
+      MacLibraryImporter(store: store, layout: fileLayout, library: library, annotations: .shared,
+        pairedMacID: macUploader?.pairing?.macID)
+    }
+    macUploader.onSpeakerEditConflict = { [weak self] in
+      self?.errorMessage = AppLanguage.localized("A speaker label could not sync because the original passage was deleted or made private on the Mac.")
     }
     macUploader.onLibraryChanged = { [weak self] changed in
       guard let self else { return }
@@ -309,6 +320,7 @@ final class AppModel {
         fileLayout: fileLayout,
         testFixtureURL: Self.debugAudioFixtureURL
       )
+      stopSpeakerPreview()
       if playingRecordingID != nil { stopPlayback() }
       self.capture = capture
       configure(capture)
@@ -597,6 +609,7 @@ final class AppModel {
   }
 
   func togglePlayback(for recording: RecordingRecord) async {
+    stopSpeakerPreview()
     if playingRecordingID == recording.id, let audioPlayer {
       if audioPlayer.isPlaying {
         audioPlayer.pause()
@@ -623,6 +636,7 @@ final class AppModel {
     to requestedTime: TimeInterval,
     autoplay: Bool = true
   ) async {
+    stopSpeakerPreview()
     if playingRecordingID != recording.id || audioPlayer == nil {
       await startPlayback(for: recording, at: requestedTime, autoplay: autoplay)
       return
@@ -655,6 +669,7 @@ final class AppModel {
       // Preparing can take a while, and a download can outlast the screen that asked for it.
       guard await !isRecordingDeleted(recording.id) else { return }
       guard capture == nil else { return }
+      stopSpeakerPreview()
       stopPlayback()
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playback, mode: .default)
@@ -674,6 +689,190 @@ final class AppModel {
         format: AppLanguage.localized("Could not play this recording: %@"),
         error.localizedDescription
       )
+    }
+  }
+
+  private func hasLocalSpeakerAudio(_ recording: RecordingRecord) async -> Bool {
+    let files = FileManager.default
+    if files.fileExists(atPath: recording.localAudioPath) { return true }
+    if let cached = try? fileLayout.downloadedAudioURL(recordingID: recording.id),
+      files.fileExists(atPath: cached.path) { return true }
+    guard let chunks = try? await store.chunks(recordingID: recording.id), !chunks.isEmpty else { return false }
+    return chunks.allSatisfy { files.fileExists(atPath: $0.localPath) }
+  }
+
+  func hasSpeakerAudio(_ recording: RecordingRecord) async -> Bool {
+    if await hasLocalSpeakerAudio(recording) { return true }
+    guard let paired = macUploader.pairing else { return false }
+    return MacConversation.owner(of: recording) == paired.macID
+  }
+
+  func saveSpeaker(
+    _ name: String, recording: RecordingRecord, ranges: [SpeakerTimeRange], remember: Bool,
+    replacing: SpeakerTimeRange? = nil
+  ) async throws {
+    try await stopIfDeleted(recordingID: recording.id)
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let sample = ranges.first else { throw RecordingAnnotationsError.invalidSpeakerRange }
+    let annotations = RecordingAnnotationsService.shared
+    let sourceIDs = try macSpeakerIDs(for: recording, ranges: ranges)
+    // Save locally first. An interrupted outbox write leaves a local mark that survives a pull.
+    try annotations.setSpeakerMarks(recordingID: recording.id, ranges: ranges, name: trimmed, replacing: replacing)
+    if !MacConversation.isFromMac(recording) {
+      try await store.updateRecordingMetadata(recordingID: recording.id, values: [MacConversation.localSpeakerMarksKey: "1"])
+    }
+    if !sourceIDs.isEmpty {
+      try enqueueSpeakerChanges(recording, ids: sourceIDs.values.flatMap { $0 }, name: trimmed)
+      try annotations.setSpeakerMarks(recordingID: recording.id, ranges: ranges, name: trimmed, macSentenceIDs: sourceIDs)
+    }
+    guard remember else { return }
+    beginAudioJob(recording.id)
+    defer { endAudioJob(recording.id) }
+    do {
+      try await runStoppableByDeletion(recordingID: recording.id) { [self] in
+        let file = try await audioFile(for: recording)
+        try await stopIfDeleted(recordingID: recording.id)
+        try await RecordingVoiceRecognizer.shared.remember(name: trimmed, audioURL: file, start: sample.start, end: sample.end)
+      }
+      voiceSamplesRevision &+= 1
+      await refreshSpeakerNames()
+    } catch {
+      throw SpeakerSampleError.labelSaved(error.localizedDescription)
+    }
+  }
+
+  func removeSpeaker(recording: RecordingRecord, range: SpeakerTimeRange) async throws {
+    try await stopIfDeleted(recordingID: recording.id)
+    let annotations = RecordingAnnotationsService.shared
+    let mark = annotations.annotations(for: recording.id).speakerMark(for: range)
+    let ids = try macSpeakerIDs(for: recording, ranges: [range])[range] ?? (mark?.range == range ? mark?.macSentenceIDs : nil)
+    try enqueueSpeakerChanges(recording, ids: ids ?? [], name: nil)
+    try annotations.setSpeakerMarks(recordingID: recording.id, ranges: [range], name: nil)
+    if !MacConversation.isFromMac(recording), annotations.annotations(for: recording.id).speakerMarks.isEmpty {
+      try await store.updateRecordingMetadata(recordingID: recording.id, values: [MacConversation.localSpeakerMarksKey: "0"])
+    }
+  }
+
+  private func macSpeakerIDs(for recording: RecordingRecord, ranges: [SpeakerTimeRange]) throws -> [SpeakerTimeRange: [Int64]] {
+    guard MacConversation.owner(of: recording) != nil else { return [:] }
+    let url = try fileLayout.transcriptURL(recordingID: recording.id)
+    guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
+    let selected = Set(ranges)
+    let events = try JSONDecoder().decode([RealtimeTranscriptEvent].self, from: Data(contentsOf: url))
+    var result: [SpeakerTimeRange: [Int64]] = [:]
+    for event in events.flatMap(\.individualSentences) where selected.contains(SpeakerTimeRange(event)) {
+      result[SpeakerTimeRange(event)] = event.macSentenceIDs
+    }
+    return result
+  }
+
+  private func enqueueSpeakerChanges(_ recording: RecordingRecord, ids: [Int64], name: String?) throws {
+    guard !ids.isEmpty, MacConversation.owner(of: recording) != nil else { return }
+    for start in stride(from: 0, to: ids.count, by: 256) {
+      try MacLibraryState.enqueueSpeaker(recording: recording, ids: Array(ids[start..<min(start + 256, ids.count)]), name: name)
+    }
+    Task { await macUploader.sync() }
+  }
+
+  func refreshSpeakerNames() async {
+    if let names = try? await RecordingVoiceRecognizer.shared.names() { speakerNames = names }
+  }
+
+  func forgetSpeaker(named name: String) async throws {
+    try await RecordingVoiceRecognizer.shared.forget(name: name)
+    voiceSamplesRevision &+= 1
+    await refreshSpeakerNames()
+  }
+
+  func savedSpeakerSample(named name: String) async -> SpeakerSuggestion? {
+    guard let url = try? await RecordingVoiceRecognizer.shared.sampleURL(for: name) else { return nil }
+    return SpeakerSuggestion(name: name, sampleURL: url)
+  }
+
+  func suggestSpeakers(recording: RecordingRecord, ranges: [SpeakerTimeRange]) async throws -> [SpeakerTimeRange: SpeakerSuggestion] {
+    let recognizer = RecordingVoiceRecognizer.shared
+    guard !ranges.isEmpty, !(try await recognizer.names()).isEmpty, await hasLocalSpeakerAudio(recording) else { return [:] }
+    try await stopIfDeleted(recordingID: recording.id)
+    beginAudioJob(recording.id)
+    defer { endAudioJob(recording.id) }
+    let file = try await audioFile(for: recording)
+    let annotations = RecordingAnnotationsService.shared
+    var matches: [SpeakerTimeRange: SpeakerSuggestion] = [:]
+    for range in ranges where range.isValid {
+      try Task.checkCancellation()
+      if annotations.annotations(for: recording.id).speakerMark(for: range) != nil { continue }
+      let suggestedName: String?
+      do {
+        suggestedName = try await recognizer.suggestion(audioURL: file, start: range.start, end: range.end)
+      } catch VoiceRecognitionError.invalidSelection {
+        continue
+      } catch VoiceRecognitionError.insufficientSpeech {
+        continue
+      }
+      if let name = suggestedName,
+        !annotations.annotations(for: recording.id).rejects(name, at: range),
+        let match = await savedSpeakerSample(named: name) {
+        matches[range] = match
+      }
+    }
+    return matches
+  }
+
+  func rejectSpeaker(_ suggestion: SpeakerSuggestion, recording: RecordingRecord, range: SpeakerTimeRange) throws {
+    try RecordingAnnotationsService.shared.rejectSpeaker(recordingID: recording.id, range: range, name: suggestion.name)
+  }
+
+  func previewSpeaker(recording: RecordingRecord, range: SpeakerTimeRange) async throws {
+    stopSpeakerPreview()
+    speakerPreviewRecordingID = recording.id
+    let revision = speakerPreviewRevision
+    beginAudioJob(recording.id)
+    defer { endAudioJob(recording.id) }
+    let url = try await audioFile(for: recording)
+    try await stopIfDeleted(recordingID: recording.id)
+    guard revision == speakerPreviewRevision else { return }
+    try playSpeakerPreview(url, start: range.start, end: range.end)
+  }
+
+  func previewSpeakerSample(_ suggestion: SpeakerSuggestion) throws {
+    stopSpeakerPreview()
+    try playSpeakerPreview(suggestion.sampleURL, start: 0, end: nil)
+  }
+
+  private func playSpeakerPreview(_ url: URL, start: Double, end: Double?) throws {
+    guard capture == nil, currentRecording == nil else { throw SpeakerSampleError.recordingInProgress }
+    let player = try AVAudioPlayer(contentsOf: url)
+    let duration = min(end ?? player.duration, player.duration) - start
+    guard start >= 0, duration > 0 else { throw RecordingAnnotationsError.invalidSpeakerRange }
+    if let audioPlayer, audioPlayer.isPlaying {
+      audioPlayer.pause()
+      playbackIsPlaying = false
+      playbackPosition = audioPlayer.currentTime
+    }
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playback, mode: .default)
+    try session.setActive(true)
+    player.currentTime = start
+    guard player.play() else { throw RecordingUIError.playbackFailed }
+    isSpeakerPreviewPlaying = true
+    speakerPreviewPlayer = player
+    speakerPreviewStop = Task {
+      try? await Task.sleep(for: .seconds(duration))
+      if !Task.isCancelled { stopSpeakerPreview() }
+    }
+  }
+
+  func stopSpeakerPreview() {
+    speakerPreviewRevision &+= 1
+    speakerPreviewRecordingID = nil
+    speakerPreviewStop?.cancel()
+    speakerPreviewStop = nil
+    guard let player = speakerPreviewPlayer else { return }
+    player.stop()
+    isSpeakerPreviewPlaying = false
+    speakerPreviewPlayer = nil
+    if audioPlayer == nil, capture == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
   }
 
@@ -876,6 +1075,7 @@ final class AppModel {
       Task { await macUploader.sync() }
     }
     for task in processingTasks[recording.id] ?? [] { task.cancel() }
+    if speakerPreviewRecordingID == recording.id { stopSpeakerPreview() }
     if playingRecordingID == recording.id { stopPlayback() }
     if lastFinishedRecording?.id == recording.id { lastFinishedRecording = nil }
     invalidateSummaryCache([recording.id])
@@ -1487,3 +1687,22 @@ enum DeviceInformation {
   }
 }
 
+
+struct SpeakerSuggestion: Equatable, Identifiable, Sendable {
+  let name: String
+  let sampleURL: URL
+  var id: String { name }
+}
+
+private enum SpeakerSampleError: LocalizedError {
+  case labelSaved(String), recordingInProgress
+
+  var errorDescription: String? {
+    switch self {
+    case .labelSaved(let reason):
+      return String(format: AppLanguage.localized("Speaker label saved. Could not remember the voice: %@"), reason)
+    case .recordingInProgress:
+      return AppLanguage.localized("Finish the current recording before playing another one.")
+    }
+  }
+}

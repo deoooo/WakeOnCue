@@ -92,6 +92,35 @@ final class Store {
     if !sentenceColumns.contains("speaker_name") {
       try db.execute("ALTER TABLE sentence ADD COLUMN speaker_name TEXT")
     }
+    if !sentenceColumns.contains("speaker_revision") {
+      try db.execute("ALTER TABLE sentence ADD COLUMN speaker_revision INTEGER NOT NULL DEFAULT 0")
+    }
+    if !sentenceColumns.contains("speaker_manual") {
+      try db.transaction {
+        try db.execute("ALTER TABLE sentence ADD COLUMN speaker_manual INTEGER DEFAULT 0 NOT NULL")
+        try db.execute("ALTER TABLE sentence ADD COLUMN speaker_original TEXT")
+        try db.execute("ALTER TABLE sentence ADD COLUMN speaker_original_kind TEXT")
+        try db.execute("ALTER TABLE sentence ADD COLUMN speaker_candidate TEXT")
+        try db.execute("ALTER TABLE sentence ADD COLUMN speaker_rejected TEXT")
+        // Older versions did not distinguish confirmed and automatically named people. Preserve their labels.
+        try db.execute("""
+          UPDATE sentence SET speaker_manual = 1 WHERE speaker_name IS NOT NULL AND speaker_name <> ''
+            AND NOT (speaker_name LIKE '说话人 %' AND length(substr(speaker_name, 5)) > 0
+                     AND substr(speaker_name, 5) NOT GLOB '*[^0-9]*')
+          """)
+      }
+    }
+    try db.execute("""
+      CREATE TRIGGER IF NOT EXISTS speaker_label_revision AFTER UPDATE OF speaker_name, speaker, speaker_manual ON sentence
+      WHEN OLD.speaker_name IS NOT NEW.speaker_name OR OLD.speaker != NEW.speaker OR OLD.speaker_manual != NEW.speaker_manual
+      BEGIN UPDATE sentence SET speaker_revision = speaker_revision + 1 WHERE id = NEW.id; END
+      """)
+    try db.execute("""
+      CREATE TABLE IF NOT EXISTS speaker_range (
+        id TEXT PRIMARY KEY, start REAL NOT NULL, end REAL NOT NULL, channel TEXT NOT NULL,
+        source TEXT NOT NULL, name TEXT NOT NULL)
+      """)
+    try db.execute("CREATE INDEX IF NOT EXISTS speaker_range_start ON speaker_range(start)")
     // Added with background re-transcription: retries survive restarts.
     if !sentenceColumns.contains("refine_attempts") {
       try db.execute("ALTER TABLE sentence ADD COLUMN refine_attempts INTEGER NOT NULL DEFAULT 0")
@@ -188,21 +217,111 @@ final class Store {
 
   /// Who said it, as found from the voice. Times and text stay.
   func setSpeaker(id: Int64, speaker: Speaker, name: String?) {
-    run("UPDATE sentence SET speaker = ?, speaker_name = ? WHERE id = ?",
+    run("UPDATE sentence SET speaker = ?, speaker_name = ? WHERE id = ? AND speaker_manual = 0",
         [.text(speaker.rawValue), name.map { .text($0) } ?? .null, .int(id)])
+    changed()
+  }
+
+  /// Manual edits supersede automatic suggestions. Original channel attribution and anonymous
+  /// group remain available if the user clears their edit later.
+  func labelSpeakers(ids: [Int64], name: String?, editID: String? = nil) throws {
+    let ids = Set(ids)
+    guard !ids.isEmpty else { return }
+    let value = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let value, value.isEmpty { throw CocoaError(.fileWriteInvalidFileName) }
+    let list = ids.map(String.init).joined(separator: ",")
+    try db.transaction {
+      if let editID, try !db.query("SELECT id FROM applied_edit WHERE id = ?", [.text(editID)], map: { $0.text(0) }).isEmpty { return }
+      let available = try db.query("""
+        SELECT id FROM sentence WHERE id IN (\(list))
+          AND NOT EXISTS (SELECT 1 FROM mark WHERE mark.start < sentence.end AND mark.end > sentence.start)
+        """) { $0.int(0) }
+      guard Set(available) == ids else { throw CocoaError(.fileNoSuchFile) }
+      if let value {
+        let speaker: Speaker = (value == "我" || value == "Me") ? .me : .other
+        try db.execute("""
+          UPDATE sentence SET
+            speaker_original = CASE WHEN speaker_manual = 0 THEN speaker_name ELSE speaker_original END,
+            speaker_original_kind = CASE WHEN speaker_manual = 0 THEN speaker ELSE speaker_original_kind END,
+            speaker = ?, speaker_name = ?, speaker_manual = 1, speaker_candidate = NULL
+          WHERE id IN (\(list))
+          """, [.text(speaker.rawValue), .text(value)])
+      } else {
+        try db.execute("""
+          UPDATE sentence SET speaker = COALESCE(speaker_original_kind, speaker), speaker_name = speaker_original,
+            speaker_manual = 0, speaker_original = NULL, speaker_original_kind = NULL, speaker_candidate = NULL
+          WHERE id IN (\(list)) AND speaker_manual = 1
+          """)
+      }
+      if let editID {
+        try db.execute("INSERT INTO applied_edit(id, applied) VALUES (?, ?)", [.text(editID), .date(.now)])
+      }
+    }
+    changed()
+  }
+
+  func proposeSpeaker(id: Int64, personID: UUID?) {
+    guard let sentence = sentences(ids: [id]).first, !sentence.manuallyLabeled,
+      sentence.candidateID != personID, personID.map({ !sentence.rejectedCandidates.contains($0) }) ?? true else { return }
+    run("UPDATE sentence SET speaker_candidate = ? WHERE id = ? AND speaker_manual = 0",
+        [personID.map { .text($0.uuidString) } ?? .null, .int(id)])
+    changed()
+  }
+
+  func rejectSpeaker(id: Int64, personID: UUID) {
+    guard let sentence = sentences(ids: [id]).first, sentence.candidateID == personID else { return }
+    run("UPDATE sentence SET speaker_candidate = NULL, speaker_rejected = ? WHERE id = ?",
+        [.json(sentence.rejectedCandidates + [personID]), .int(id)])
+    changed()
+  }
+
+  func namedSpeakers() -> [String] {
+    fetch("""
+      SELECT speaker_name FROM sentence WHERE speaker_manual = 1 AND speaker_name IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM mark WHERE mark.start < sentence.end AND mark.end > sentence.start)
+      UNION SELECT name FROM speaker_range WHERE NOT EXISTS
+        (SELECT 1 FROM mark WHERE mark.start < speaker_range.end AND mark.end > speaker_range.start)
+      ORDER BY 1
+      """) { $0.text(0) }
+  }
+
+  func voiceRangeLabels(in interval: DateInterval) -> [VoiceRangeLabel] {
+    fetch("""
+      SELECT id, start, end, channel, source, name FROM speaker_range WHERE start >= ? AND start < ?
+        AND NOT EXISTS (SELECT 1 FROM mark WHERE mark.start < speaker_range.end AND mark.end > speaker_range.start)
+      ORDER BY start
+      """, [.date(interval.start), .date(interval.end)]) { row in
+        guard let id = UUID(uuidString: row.text(0)), let channel = AudioChannel(rawValue: row.text(3)) else { return nil }
+        return VoiceRangeLabel(id: id, excerpt: VoiceExcerpt(interval: DateInterval(start: row.date(1), end: row.date(2)),
+                                                             channel: channel, source: row.text(4)), name: row.text(5))
+      }
+  }
+
+  func saveVoiceRange(_ label: VoiceRangeLabel) throws {
+    let excerpt = label.excerpt
+    guard excerpt.interval.duration > 0, marks(overlapping: excerpt.interval).isEmpty else { throw CocoaError(.fileReadNoPermission) }
+    try db.execute("""
+      INSERT OR REPLACE INTO speaker_range(id, start, end, channel, source, name) VALUES (?, ?, ?, ?, ?, ?)
+      """, [.text(label.id.uuidString), .date(excerpt.interval.start), .date(excerpt.interval.end),
+            .text(excerpt.channel.rawValue), .text(excerpt.source), .text(label.name)])
+    changed()
+  }
+
+  func removeVoiceRange(id: UUID) {
+    run("DELETE FROM speaker_range WHERE id = ?", [.text(id.uuidString)])
     changed()
   }
 
   /// Renames every sentence of a day that carries `old`, e.g. "说话人 2" → "林雨".
   func renameSpeaker(_ old: String, to new: String, in interval: DateInterval) {
-    run("UPDATE sentence SET speaker_name = ? WHERE speaker_name = ? AND start >= ? AND start < ?",
+    run("UPDATE sentence SET speaker_name = ? WHERE speaker_manual = 0 AND speaker_name = ? AND start >= ? AND start < ?",
         [.text(new), .text(old), .date(interval.start), .date(interval.end)])
     changed()
   }
 
   /// A tiny unnamed cluster that could not be merged into anyone else: back to plain "他人".
   func revertSpeaker(name: String, in interval: DateInterval) {
-    run("UPDATE sentence SET speaker = 'other', speaker_name = NULL WHERE speaker_name = ? AND start >= ? AND start < ?",
+    run("UPDATE sentence SET speaker = 'other', speaker_name = NULL WHERE speaker_manual = 0 AND speaker_name = ? AND start >= ? AND start < ?",
         [.text(name), .date(interval.start), .date(interval.end)])
     changed()
   }
@@ -211,7 +330,7 @@ final class Store {
   /// or an auto-generated "说话人 N". Returns the hours that changed, for their summaries.
   func resetUnnamedMicrophoneSpeakers(in interval: DateInterval) -> [Date] {
     let condition = """
-      channel = 'microphone' AND start >= ? AND start < ?
+      speaker_manual = 0 AND channel = 'microphone' AND start >= ? AND start < ?
         AND (speaker_name IS NULL OR speaker_name = '' OR speaker_name LIKE '说话人 %')
         AND (speaker <> 'me' OR speaker_name IS NOT NULL)
       """
@@ -238,7 +357,8 @@ final class Store {
     return "id, start, end, channel, speaker, source, text, "
       + "\(value("refined_by", fallback: "NULL")), \(value("speaker_name", fallback: "NULL")), "
       + "\(value("refine_attempts", fallback: "0")), \(value("refine_next", fallback: "NULL")), "
-      + "\(value("refine_checked_by", fallback: "NULL"))"
+      + "\(value("refine_checked_by", fallback: "NULL")), \(value("speaker_manual", fallback: "0")), "
+      + "\(value("speaker_original", fallback: "NULL")), \(value("speaker_candidate", fallback: "NULL")), \(value("speaker_rejected", fallback: "NULL"))"
   }
 
   private static func sentence(_ row: SQLiteDatabase.Row) -> Sentence? {
@@ -249,7 +369,9 @@ final class Store {
       source: row.text(5), text: row.text(6), refinedBy: row.isNull(7) ? nil : row.text(7),
       speakerName: row.isNull(8) ? nil : row.text(8),
       refineAttempts: Int(row.int(9)), refineNext: row.optionalDate(10),
-      refineCheckedBy: row.isNull(11) ? nil : row.text(11))
+      refineCheckedBy: row.isNull(11) ? nil : row.text(11), manuallyLabeled: row.int(12) != 0,
+      originalSpeakerGroup: row.isNull(13) ? nil : row.text(13), candidateID: UUID(uuidString: row.text(14)),
+      rejectedCandidates: row.json(15, as: [UUID].self) ?? [])
   }
 
   /// Sentences the background sweep should re-transcribe with `model`, oldest first. Missing are
@@ -324,9 +446,14 @@ final class Store {
   /// Start of every day that has a recording, for the calendar's dots.
   func recordedDays(in interval: DateInterval) -> Set<Date> {
     let calendar = Calendar.current
-    let starts = fetch(
-      "SELECT start FROM segment WHERE start >= ? AND start < ?",
-      [.date(interval.start), .date(interval.end)]) { $0.date(0) }
+    let bounds: [SQLiteDatabase.Value] = [.date(interval.start), .date(interval.end)]
+    let starts = fetch("""
+      SELECT MIN(start) FROM (
+        SELECT start FROM segment WHERE start >= ? AND start < ?
+        UNION ALL SELECT start FROM sentence WHERE start >= ? AND start < ?
+        UNION ALL SELECT start FROM speaker_range WHERE start >= ? AND start < ?
+      ) GROUP BY strftime('%Y-%m-%d', start, 'unixepoch', 'localtime')
+      """, bounds + bounds + bounds) { $0.date(0) }
     return Set(starts.map { calendar.startOfDay(for: $0) })
   }
 
@@ -428,6 +555,7 @@ final class Store {
       run("DELETE FROM segment WHERE id = ?", [.int(segment.id)])
     }
     run("DELETE FROM sentence WHERE start >= ? AND start < ?", [.date(interval.start), .date(interval.end)])
+    run("DELETE FROM speaker_range WHERE start < ? AND end > ?", [.date(interval.end), .date(interval.start)])
     run("DELETE FROM hour_summary WHERE hour >= ? AND hour < ?", [.date(interval.start), .date(interval.end)])
     run("DELETE FROM device_mark WHERE start + clock_offset >= ? AND start + clock_offset < ?",
         [.date(interval.start), .date(interval.end)])
@@ -618,7 +746,7 @@ final class Store {
     let rows = fetch("""
       SELECT strftime('%Y-%m-%d', start, 'unixepoch', 'localtime') AS d, COUNT(*), MIN(id), MAX(id),
         TOTAL(length(text)), TOTAL(end - start), SUM(speaker = 'me'), COUNT(refined_by),
-        COUNT(refine_checked_by), COUNT(speaker_name), GROUP_CONCAT(DISTINCT speaker_name)
+        COUNT(refine_checked_by), COUNT(speaker_name), SUM(speaker_revision)
       FROM sentence GROUP BY d
       """) { row in
       (row.text(0), (1...10).map { row.isNull(Int32($0)) ? "-" : row.text(Int32($0)) }.joined(separator: "|"))
@@ -669,9 +797,13 @@ final class Store {
     changed()
   }
 
+  func hasAppliedEdit(id: String) -> Bool {
+    !fetch("SELECT 1 FROM applied_edit WHERE id = ?", [.text(id)], map: { _ in true }).isEmpty
+  }
+
   /// Records an edit as applied; false when it already was.
   func claimEdit(id: String) -> Bool {
-    guard fetch("SELECT 1 FROM applied_edit WHERE id = ?", [.text(id)], map: { _ in true }).isEmpty else { return false }
+    guard !hasAppliedEdit(id: id) else { return false }
     run("INSERT INTO applied_edit (id, applied) VALUES (?, ?)", [.text(id), .date(.now)])
     return true
   }

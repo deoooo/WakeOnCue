@@ -13,6 +13,14 @@ struct SettingsView: View {
         MacLinkSettingsSection()
 
         Section {
+          NavigationLink {
+            SavedSpeakerVoices()
+          } label: {
+            Label("Saved voices", systemImage: "person.wave.2")
+          }
+        }
+
+        Section {
           Picker(
             "Service",
             selection: Binding(

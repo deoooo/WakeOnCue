@@ -495,10 +495,27 @@ final class SyncServer {
         if !saved.isEmpty { onMarks?(saved) }
 
       case .edits(let edits):
-        for edit in edits where Self.isSafe(edit.id) && store.claimEdit(id: edit.id) {
-          onLibraryEdit?(edit)
+        var stored: [String] = []
+        var rejectedSpeakerEdit = false
+        for edit in edits where Self.isSafe(edit.id) {
+          if edit.kind == .speaker {
+            switch try ConversationLibrary(store: store, device: deviceID).applySpeakerEdit(edit) {
+            case .applied: onLibraryEdit?(edit)
+            case .alreadyApplied: break
+            case .unavailable:
+              rejectedSpeakerEdit = true
+              continue
+            }
+          } else if store.claimEdit(id: edit.id) {
+            onLibraryEdit?(edit)
+          }
+          stored.append(edit.id)
         }
-        try await channel.send(.editsStored(ids: edits.map(\.id)))
+        if rejectedSpeakerEdit && edits.count == 1 {
+          try await channel.send(.failure(segmentID: nil, reason: "标记的原句已经移除或设为私密", retry: false))
+        } else {
+          try await channel.send(.editsStored(ids: stored))
+        }
         Self.logger.notice("Applied \(edits.count) edits from \(deviceName, privacy: .public)")
 
       case .libraryPull:

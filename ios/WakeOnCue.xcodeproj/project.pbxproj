@@ -30,6 +30,7 @@
 		2F5B6B831D5F776DAE00ABBD /* UITestNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C05ADA7598BEBB1687762B67 /* UITestNavigation.swift */; };
 		3171964153B1D10762B0D817 /* RecordingLiveActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED77411A41DE040D76751A3F /* RecordingLiveActivityController.swift */; };
 		33438C5A1D871E0E6A4EA101 /* SegmentWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50518C75DBA05FB9CA7481EF /* SegmentWriter.swift */; };
+		35506A3D631D5EF429A8E916 /* VoiceSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D9332F85253B2578FD29E7B /* VoiceSample.swift */; };
 		3AE9B935CA1890C7062EF162 /* WatchBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20889E7DF5CAAFCC9426C80 /* WatchBridgeTests.swift */; };
 		3D6088080012CF83F5AF8A3F /* AudioFileImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65E1A987A93274405990977 /* AudioFileImporter.swift */; };
 		3EBC44400AD284B01FFE86D5 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 50E2E8DB3973F50512033610 /* Localizable.strings */; };
@@ -82,11 +83,14 @@
 		9D00A3BC83DF947B8C1F1E91 /* DayRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93B0689E74942C3A6C418D5D /* DayRecap.swift */; };
 		9D9FE1273731021262DAF3D9 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 50E2E8DB3973F50512033610 /* Localizable.strings */; };
 		9EA776005D830ADE5FA8D810 /* MacLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B75DF587E4AFE9647ADB5BE /* MacLibrary.swift */; };
+		A2E2F21F9FDA3900C2114359 /* RecordingSpeakerMarking.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEC602C90FC74FBDD4515D35 /* RecordingSpeakerMarking.swift */; };
+		A37F91DA3873DF7468DF2758 /* RecordingVoiceRecognizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 713D3272F1D15516E4640643 /* RecordingVoiceRecognizerTests.swift */; };
 		A58C99A13BF887A827FDEF83 /* WatchSessionClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = C158855675A574042A201393 /* WatchSessionClient.swift */; };
 		B2C88683F77391BBC6E88D9D /* RecordingAudioFileProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0816E89989A87F4C4A7106FC /* RecordingAudioFileProvider.swift */; };
 		B2CA3AB149BE67DE7CA3B031 /* ProductExperienceUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC66F4DB820A5BEF37B9B2FE /* ProductExperienceUITests.swift */; };
 		B3C44F955BD28C6022EA8ACB /* RecordingStartupUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6004447EDEBE3328D536B77 /* RecordingStartupUITests.swift */; };
 		B3FB2266F07CF65229D54BF0 /* WatchBridgeProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBD3411560A1F6277CC54CD /* WatchBridgeProtocol.swift */; };
+		B600BCD67CC4989E5A027DA7 /* SpeakerRuntimeNotices.txt in Resources */ = {isa = PBXBuildFile; fileRef = 6612885FAC2A24BBE49009A8 /* SpeakerRuntimeNotices.txt */; };
 		B6062CBA6EB324F8EA172FF5 /* WakeOnCueWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 004ADFE12E5AC730D2E437EF /* WakeOnCueWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		B708A2B587B86D2DD7069F3F /* RecordingControlWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC92EB06720047F373C10DFC /* RecordingControlWidget.swift */; };
 		B7D56641E963EA50149E0D56 /* SpokenLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51E1C1B25E0B0AC295CBDF1 /* SpokenLanguage.swift */; };
@@ -96,6 +100,7 @@
 		BE9A905CC49C9DCE3B734AF3 /* RecordingFileLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B05A523B7F02D6136CDE6748 /* RecordingFileLayoutTests.swift */; };
 		C24DF066904D9578C60CDC8D /* RecordingStatusPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D02478AF771970C07D9626 /* RecordingStatusPresentation.swift */; };
 		C62276DB046BEA9DA1177724 /* WatchDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1FD7BC7993E488E5EBA7C8 /* WatchDiagnostics.swift */; };
+		CB3D137153CFE3E17A3087B4 /* SpeakerRuntime in Frameworks */ = {isa = PBXBuildFile; productRef = 731113ED6E8C2A1A0DB4741E /* SpeakerRuntime */; };
 		D0E00DCE95A0441603685B55 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 923E51F0A803E2CB328BB243 /* SharedViews.swift */; };
 		D1A4044278C91D7D8445D731 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69A872A2ADA906883325D430 /* SettingsView.swift */; };
 		D1B1CC0D2F7682644B6444AD /* ExperienceFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE9976BCB1134AB12DBA8FC2 /* ExperienceFixtures.swift */; };
@@ -110,6 +115,7 @@
 		E723C78AE9F8BEC9EA4A7694 /* WakeOnCueWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8032205621D34BC50FA02B73 /* WakeOnCueWidgets.swift */; };
 		E9355C0DC49CC752DCC62098 /* MacOutboxMarksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AEB268268EFDA120FA66868 /* MacOutboxMarksTests.swift */; };
 		EAABD78153B215BC4D9E01DA /* WakeOnCueApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B9701A3E0898DEBFD733614 /* WakeOnCueApp.swift */; };
+		EB21B4D4365766CBF3DFE7B5 /* RecordingVoiceRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBC2693189867ED5F27B441D /* RecordingVoiceRecognizer.swift */; };
 		EBD66C251B633A70DE738E31 /* RecordingShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FDCFE1512A06A5477C3F9B0 /* RecordingShortcuts.swift */; };
 		ED080307416FFB108965D5FA /* WatchBridgeProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBD3411560A1F6277CC54CD /* WatchBridgeProtocol.swift */; };
 		ED39F65AE0C4510C81BFD2DB /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = EC7D86D5A5547415AF8BECA5 /* InfoPlist.strings */; };
@@ -241,6 +247,7 @@
 		5F3950AA16FB16F9FD2942CD /* RecordingAudioAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingAudioAssembler.swift; sourceTree = "<group>"; };
 		63940CE303CB1C58ED20C263 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		64CFD6A5039DEA1AD2FBC079 /* WatchCaptureUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureUITests.swift; sourceTree = "<group>"; };
+		6612885FAC2A24BBE49009A8 /* SpeakerRuntimeNotices.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = SpeakerRuntimeNotices.txt; sourceTree = "<group>"; };
 		67F2E8A0DB7B3D1332CFFBCE /* RecordingDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDetailView.swift; sourceTree = "<group>"; };
 		69A872A2ADA906883325D430 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		6A59FB09C5DA2D04DF6AAA12 /* MacLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLink.swift; sourceTree = "<group>"; };
@@ -248,8 +255,10 @@
 		6BF08F571BBECD7CDB5A1624 /* RecordingOrganization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingOrganization.swift; sourceTree = "<group>"; };
 		6EB419A36E5FBD434A45BDA1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6F2580EF51C855D28DCF031F /* MacLinkSettingsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLinkSettingsSection.swift; sourceTree = "<group>"; };
+		713D3272F1D15516E4640643 /* RecordingVoiceRecognizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingVoiceRecognizerTests.swift; sourceTree = "<group>"; };
 		7AD09F4C2A58B55F8F0C39BB /* ReviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewView.swift; sourceTree = "<group>"; };
 		7C102EFF941393DDA127B6FE /* RecordingStorageStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStorageStatus.swift; sourceTree = "<group>"; };
+		7D9332F85253B2578FD29E7B /* VoiceSample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceSample.swift; sourceTree = "<group>"; };
 		8032205621D34BC50FA02B73 /* WakeOnCueWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WakeOnCueWidgets.swift; sourceTree = "<group>"; };
 		8C77627077AB827E06931EFF /* ConnectMacView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectMacView.swift; sourceTree = "<group>"; };
 		8E04F186F035A516F1B12413 /* MacLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryTests.swift; sourceTree = "<group>"; };
@@ -276,6 +285,7 @@
 		AE0704FAE422E32BA6541156 /* RecordingLibraryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLibraryService.swift; sourceTree = "<group>"; };
 		AE48C4D9E639BAEB6D7014FA /* RecordingCommandObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCommandObserver.swift; sourceTree = "<group>"; };
 		AE9976BCB1134AB12DBA8FC2 /* ExperienceFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperienceFixtures.swift; sourceTree = "<group>"; };
+		AEC602C90FC74FBDD4515D35 /* RecordingSpeakerMarking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingSpeakerMarking.swift; sourceTree = "<group>"; };
 		B05A523B7F02D6136CDE6748 /* RecordingFileLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFileLayoutTests.swift; sourceTree = "<group>"; };
 		B20889E7DF5CAAFCC9426C80 /* WatchBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchBridgeTests.swift; sourceTree = "<group>"; };
 		B81F7307DD7F72D8760C28A1 /* RecordingLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLibraryView.swift; sourceTree = "<group>"; };
@@ -293,9 +303,11 @@
 		D2B7CB564F864C828123FDD3 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		D32C79BD0983FE06B93613F1 /* RecordingActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingActivityAttributes.swift; sourceTree = "<group>"; };
 		D51E1C1B25E0B0AC295CBDF1 /* SpokenLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpokenLanguage.swift; sourceTree = "<group>"; };
+		DBC2693189867ED5F27B441D /* RecordingVoiceRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingVoiceRecognizer.swift; sourceTree = "<group>"; };
 		DCDC0DE6E31D5CEE505D483E /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		E6004447EDEBE3328D536B77 /* RecordingStartupUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStartupUITests.swift; sourceTree = "<group>"; };
 		E745A03BE489FE9A6A44E7FF /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		EA27CE1946DD47C05715304D /* SpeakerRuntime */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SpeakerRuntime; path = Packages/SpeakerRuntime; sourceTree = SOURCE_ROOT; };
 		EC66F4DB820A5BEF37B9B2FE /* ProductExperienceUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductExperienceUITests.swift; sourceTree = "<group>"; };
 		ED77411A41DE040D76751A3F /* RecordingLiveActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingLiveActivityController.swift; sourceTree = "<group>"; };
 		EDE36A0BFE6304551A90D527 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
@@ -324,6 +336,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				269B7E6A0B56D4FE1DD779A4 /* WakeOnCueCore in Frameworks */,
+				CB3D137153CFE3E17A3087B4 /* SpeakerRuntime in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -508,6 +521,7 @@
 				9CFFF8DDE52B69775AE29C51 /* Assets.xcassets */,
 				6EB419A36E5FBD434A45BDA1 /* Info.plist */,
 				8FDCFE1512A06A5477C3F9B0 /* RecordingShortcuts.swift */,
+				6612885FAC2A24BBE49009A8 /* SpeakerRuntimeNotices.txt */,
 				9CE5DFAEA753B015C19504F3 /* WakeOnCue.entitlements */,
 				6B9701A3E0898DEBFD733614 /* WakeOnCueApp.swift */,
 			);
@@ -549,7 +563,9 @@
 				93B0689E74942C3A6C418D5D /* DayRecap.swift */,
 				F94E0BAC6540587DC81151E7 /* OnDeviceIntelligence.swift */,
 				AB3592013A5409260EDBE697 /* RecordingQuestionAnswering.swift */,
+				DBC2693189867ED5F27B441D /* RecordingVoiceRecognizer.swift */,
 				B84E710F1E8E75F4010D1A19 /* ThirdPartyAI.swift */,
+				7D9332F85253B2578FD29E7B /* VoiceSample.swift */,
 			);
 			path = Intelligence;
 			sourceTree = "<group>";
@@ -581,6 +597,7 @@
 				67F2E8A0DB7B3D1332CFFBCE /* RecordingDetailView.swift */,
 				B81F7307DD7F72D8760C28A1 /* RecordingLibraryView.swift */,
 				6BF08F571BBECD7CDB5A1624 /* RecordingOrganization.swift */,
+				AEC602C90FC74FBDD4515D35 /* RecordingSpeakerMarking.swift */,
 				7C102EFF941393DDA127B6FE /* RecordingStorageStatus.swift */,
 				8FF6B6E661C3615689BB3E18 /* RecordView.swift */,
 				7AD09F4C2A58B55F8F0C39BB /* ReviewView.swift */,
@@ -604,6 +621,7 @@
 				3097B0FBE62F96DCF9550CEA /* RecordingQuestionAnsweringTests.swift */,
 				D10E8E972C269EA4BAA5B9BF /* RecordingRecoveryTests.swift */,
 				5A758DD8574838E707D55EB7 /* RecordingStatusPresentationTests.swift */,
+				713D3272F1D15516E4640643 /* RecordingVoiceRecognizerTests.swift */,
 				F766917A2F3F1B772FA5AB79 /* ReviewDataTests.swift */,
 				5EFC752FB7792BDD85D142C9 /* SegmentWriterTests.swift */,
 				0252310DE8F594A7650B78AE /* ThirdPartyAITests.swift */,
@@ -616,6 +634,7 @@
 		F24B1B3357D9837560525D4A /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				EA27CE1946DD47C05715304D /* SpeakerRuntime */,
 				5C2C0A3BB0F7CB999F01D1E4 /* WakeOnCueCore */,
 			);
 			path = Packages;
@@ -749,6 +768,7 @@
 			name = WakeOnCue;
 			packageProductDependencies = (
 				364E97881D72FF49F2C4F063 /* WakeOnCueCore */,
+				731113ED6E8C2A1A0DB4741E /* SpeakerRuntime */,
 			);
 			productName = WakeOnCue;
 			productReference = F72C47A91F5199C598D60559 /* WakeOnCue.app */;
@@ -826,6 +846,7 @@
 			mainGroup = B0C51E219CC93560234F89EB;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				6A4E772EDECC0804A1BA560B /* XCLocalSwiftPackageReference "Packages/SpeakerRuntime" */,
 				E1D5632A51A32B37D7646236 /* XCLocalSwiftPackageReference "Packages/WakeOnCueCore" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -862,6 +883,7 @@
 				789B2C47AAA0802A47C7C6B6 /* Assets.xcassets in Resources */,
 				7E02EEA67FBF3956649B53E2 /* InfoPlist.strings in Resources */,
 				3EBC44400AD284B01FFE86D5 /* Localizable.strings in Resources */,
+				B600BCD67CC4989E5A027DA7 /* SpeakerRuntimeNotices.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -925,8 +947,10 @@
 				E06139DC97785F0A3F6BB515 /* RecordingQuestionAnswering.swift in Sources */,
 				D47AE489BEE3831F69138029 /* RecordingRecoveryService.swift in Sources */,
 				EBD66C251B633A70DE738E31 /* RecordingShortcuts.swift in Sources */,
+				A2E2F21F9FDA3900C2114359 /* RecordingSpeakerMarking.swift in Sources */,
 				C24DF066904D9578C60CDC8D /* RecordingStatusPresentation.swift in Sources */,
 				7793B8A5CCB586C6201FD25E /* RecordingStorageStatus.swift in Sources */,
+				EB21B4D4365766CBF3DFE7B5 /* RecordingVoiceRecognizer.swift in Sources */,
 				97E023E5BCAFFAAE3B607C58 /* ReviewView.swift in Sources */,
 				0C70F56A581DCAD6643E4703 /* RootView.swift in Sources */,
 				6CD45D96409928D81E97F2C0 /* SegmentWriter.swift in Sources */,
@@ -936,6 +960,7 @@
 				B7D56641E963EA50149E0D56 /* SpokenLanguage.swift in Sources */,
 				059B100D06CF3261EC7F49F3 /* SyncProtocol.swift in Sources */,
 				96DA8366FA8A8C5E63BAD8E5 /* ThirdPartyAI.swift in Sources */,
+				35506A3D631D5EF429A8E916 /* VoiceSample.swift in Sources */,
 				EAABD78153B215BC4D9E01DA /* WakeOnCueApp.swift in Sources */,
 				50C69522AD79F70A49C5BECC /* WatchBridgeProtocol.swift in Sources */,
 				1FF63B926E0930F806E1ED7E /* WatchRecordingImporter.swift in Sources */,
@@ -957,6 +982,7 @@
 				BE75DC724B8912D09D73C4C3 /* RecordingQuestionAnsweringTests.swift in Sources */,
 				7EB44FF3E1DAFF4DF5CB55E5 /* RecordingRecoveryTests.swift in Sources */,
 				1FE7723F996EA94497E68A81 /* RecordingStatusPresentationTests.swift in Sources */,
+				A37F91DA3873DF7468DF2758 /* RecordingVoiceRecognizerTests.swift in Sources */,
 				8DE4520A18873AB0C2A72A84 /* ReviewDataTests.swift in Sources */,
 				6C53F973EF070EEAB3756AA5 /* SegmentWriterTests.swift in Sources */,
 				057DC271DC7A756AA99C8953 /* ThirdPartyAITests.swift in Sources */,
@@ -1558,6 +1584,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		6A4E772EDECC0804A1BA560B /* XCLocalSwiftPackageReference "Packages/SpeakerRuntime" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SpeakerRuntime;
+		};
 		E1D5632A51A32B37D7646236 /* XCLocalSwiftPackageReference "Packages/WakeOnCueCore" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/WakeOnCueCore;
@@ -1572,6 +1602,10 @@
 		364E97881D72FF49F2C4F063 /* WakeOnCueCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WakeOnCueCore;
+		};
+		731113ED6E8C2A1A0DB4741E /* SpeakerRuntime */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SpeakerRuntime;
 		};
 		DA526BAF013923BBC75EBC60 /* WakeOnCueCore */ = {
 			isa = XCSwiftPackageProductDependency;

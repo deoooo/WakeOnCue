@@ -18,8 +18,6 @@ final class MainState {
   var highlighted: Int64?
   /// The "提问" panel.
   var asking = false
-  /// The sentence whose speaker the user is naming ("这是谁…").
-  var namingSentence: Sentence?
   var showTracks = false
   var showLegend = false
   var searchText = ""

@@ -46,23 +46,106 @@ struct RecordingBookmark: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
+/// An anchor in the original audio survives transcript regeneration and segment renumbering.
+struct SpeakerTimeRange: Codable, Hashable, Identifiable, Sendable {
+  let startMS: Int
+  let endMS: Int
+  var channel: RealtimeAudioChannel?
+  /// Simultaneous speech on the Mac can produce distinct sentences with identical timestamps.
+  var macSentenceID: Int64?
+  /// A text-only transcript may have several segments at the same instant.
+  var pointIdentity: String?
+  var id: Self { self }
+
+  init(startMS: Int, endMS: Int, channel: RealtimeAudioChannel? = nil) {
+    self.startMS = startMS
+    self.endMS = endMS
+    self.channel = channel
+  }
+
+  init(_ segment: RealtimeTranscriptEvent) {
+    self.init(startMS: segment.startMilliseconds, endMS: max(segment.endMilliseconds, segment.startMilliseconds), channel: segment.channel)
+    if segment.macSentenceIDs?.count == 1 { macSentenceID = segment.macSentenceIDs?.first }
+    if endMS == startMS {
+      pointIdentity = segment.id + "/" + SyncProtocol.digest(segment.text)
+    }
+  }
+
+  var isValid: Bool { startMS >= 0 && (endMS > startMS || (endMS == startMS && pointIdentity != nil)) }
+
+  func overlap(with other: Self) -> Int {
+    if let macSentenceID, let otherID = other.macSentenceID, macSentenceID != otherID { return 0 }
+    guard isValid, other.isValid, channel == other.channel || channel == nil || other.channel == nil else { return 0 }
+    return max(0, min(endMS, other.endMS) - max(startMS, other.startMS))
+  }
+  var start: TimeInterval { Double(startMS) / 1000 }
+  var end: TimeInterval { Double(endMS) / 1000 }
+}
+
+struct RecordingSpeakerMark: Codable, Equatable, Identifiable, Sendable {
+  var range: SpeakerTimeRange
+  var name: String
+  var macSentenceIDs: [Int64]?
+  var id: SpeakerTimeRange { range }
+
+  /// An exact edit wins. After retranscription only inherit an unambiguous label covering
+  /// almost the entire new utterance. A sentence straddling two people needs a new decision.
+  static func matching(_ range: SpeakerTimeRange, in marks: [Self]) -> Self? {
+    if let exact = marks.last(where: { $0.range == range }) { return exact }
+    if let id = range.macSentenceID, let same = marks.last(where: { $0.range.macSentenceID == id }) { return same }
+    guard range.isValid, range.endMS > range.startMS else { return nil }
+    var best: Self?
+    var largest = 0
+    var name: String?
+    for mark in marks where mark.range.channel == range.channel || mark.range.channel == nil {
+      let overlap = mark.range.overlap(with: range)
+      guard overlap > 0 else { continue }
+      if let name, name != mark.name { return nil }
+      name = mark.name
+      if overlap > largest { largest = overlap; best = mark }
+    }
+    return Double(largest) >= Double(range.endMS - range.startMS) * 0.8 ? best : nil
+  }
+}
+
+struct RejectedSpeaker: Codable, Equatable, Sendable {
+  var range: SpeakerTimeRange
+  var name: String
+}
+
 struct RecordingAnnotations: Codable, Equatable, Sendable {
   static let currentVersion = 1
 
   var version: Int = currentVersion
   var bookmarks: [RecordingBookmark] = []
   var speakerAliases: [String: String] = [:]
+  // Optional backing fields keep v1 files without speaker annotations readable.
+  fileprivate var marksByTime: [RecordingSpeakerMark]?
+  fileprivate var rejectedVoices: [RejectedSpeaker]?
   var updatedAt: Date = Date()
+
+  var speakerMarks: [RecordingSpeakerMark] { marksByTime ?? [] }
+
+  func speakerMark(for range: SpeakerTimeRange) -> RecordingSpeakerMark? {
+    RecordingSpeakerMark.matching(range, in: speakerMarks)
+  }
+
+  func rejects(_ name: String, at range: SpeakerTimeRange) -> Bool {
+    rejectedVoices?.contains(.init(range: range, name: name)) == true
+  }
 }
 
 enum RecordingAnnotationsError: LocalizedError {
   case unavailable
+  case invalidSpeakerRange, invalidSpeakerName
   case unsupportedVersion
 
   var errorDescription: String? {
     switch self {
     case .unavailable:
       AppLanguage.localized("Recording annotations storage is unavailable.")
+    case .invalidSpeakerRange: AppLanguage.localized("Choose a time range within this recording.")
+    case .invalidSpeakerName: AppLanguage.localized("Enter a speaker name.")
     case .unsupportedVersion:
       AppLanguage.localized("These annotations were created by a newer version of WakeOnCue.")
     }
@@ -196,6 +279,68 @@ final class RecordingAnnotationsService {
     }
   }
 
+  func setSpeakerMarks(
+    recordingID: String, ranges: [SpeakerTimeRange], name: String?, replacing: SpeakerTimeRange? = nil,
+    macSentenceIDs: [SpeakerTimeRange: [Int64]] = [:]
+  ) throws {
+    let targets = Set(ranges)
+    guard !targets.isEmpty, targets.allSatisfy(\.isValid) else {
+      throw RecordingAnnotationsError.invalidSpeakerRange
+    }
+    let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let trimmed, trimmed.isEmpty || trimmed.utf8.count > 1024 { throw RecordingAnnotationsError.invalidSpeakerName }
+    try mutate(recordingID: recordingID) { value in
+      var marks = value.speakerMarks.filter { $0.range != replacing }
+      for target in targets {
+        marks = marks.flatMap { mark -> [RecordingSpeakerMark] in
+          if mark.range == target { return [] }
+          if let id = target.macSentenceID, id == mark.range.macSentenceID { return [] }
+          let overlap = mark.range.overlap(with: target)
+          guard overlap > 0 else { return [mark] }
+          // Small timing drift on both ends represents the same utterance after retranscription.
+          let longer = max(mark.range.endMS - mark.range.startMS, target.endMS - target.startMS)
+          if Double(overlap) >= Double(longer) * 0.8 { return [] }
+          // An edit to one sentence of a longer mark preserves the portions on either side.
+          let remaining = [
+            SpeakerTimeRange(startMS: mark.range.startMS, endMS: target.startMS, channel: mark.range.channel),
+            SpeakerTimeRange(startMS: target.endMS, endMS: mark.range.endMS, channel: mark.range.channel)
+          ]
+          return remaining.filter(\.isValid).map { RecordingSpeakerMark(range: $0, name: mark.name) }
+        }
+      }
+      if let trimmed {
+        marks.append(contentsOf: targets.map { RecordingSpeakerMark(range: $0, name: trimmed, macSentenceIDs: macSentenceIDs[$0]) })
+      }
+      value.marksByTime = marks.sorted {
+        ($0.range.startMS, $0.range.endMS) < ($1.range.startMS, $1.range.endMS)
+      }
+    }
+  }
+
+  /// Mirror acknowledged Mac edits, retaining marks that exist only on this device.
+  func applyMacMarks(recordingID: String, marks: [RecordingSpeakerMark]) throws {
+    try mutate(recordingID: recordingID) { value in
+      let macRanges = Set(marks.map(\.range))
+      let legacyRanges = Set(marks.map { mark in
+        var range = mark.range
+        range.macSentenceID = nil
+        return range
+      })
+      let local = value.speakerMarks.filter {
+        $0.macSentenceIDs == nil && !macRanges.contains($0.range) && !legacyRanges.contains($0.range)
+      }
+      let combined = (local + marks).sorted { ($0.range.startMS, $0.range.endMS) < ($1.range.startMS, $1.range.endMS) }
+      if combined != value.speakerMarks { value.marksByTime = combined }
+    }
+  }
+
+  func rejectSpeaker(recordingID: String, range: SpeakerTimeRange, name: String) throws {
+    try mutate(recordingID: recordingID) { value in
+      guard !value.rejects(name, at: range) else { return }
+      value.rejectedVoices = (value.rejectedVoices ?? []) + [.init(range: range, name: name)]
+    }
+  }
+
   func removeCachedAnnotations(recordingID: String) {
     annotationsByRecordingID[recordingID] = nil
     errorsByRecordingID[recordingID] = nil
@@ -284,11 +429,12 @@ enum RecordingTranscriptExporter {
     transcript: [RealtimeTranscriptEvent],
     speakerAliases: [String: String],
     personNames: [String: String] = [:],
-    unknownSpeakerName: String = "Unknown speaker"
+    unknownSpeakerName: String = "Unknown speaker",
+    speakerMarks: [RecordingSpeakerMark] = []
   ) -> String {
-    sorted(transcript).map { segment in
+    sorted(transcript, marks: speakerMarks).map { segment in
       let speaker = speakerPrefix(
-        segment.speaker, speakerAliases, personNames, unknownSpeakerName)
+        segment, speakerAliases, personNames, unknownSpeakerName, speakerMarks)
       return
         "[\(playbackTimestamp(TimeInterval(segment.startMilliseconds) / 1_000))] \(speaker)\(segment.text)"
     }.joined(separator: "\n")
@@ -298,11 +444,12 @@ enum RecordingTranscriptExporter {
     transcript: [RealtimeTranscriptEvent],
     speakerAliases: [String: String],
     personNames: [String: String] = [:],
-    unknownSpeakerName: String = "Unknown speaker"
+    unknownSpeakerName: String = "Unknown speaker",
+    speakerMarks: [RecordingSpeakerMark] = []
   ) -> String {
-    sorted(transcript).enumerated().map { index, segment in
+    sorted(transcript, marks: speakerMarks).enumerated().map { index, segment in
       let speaker = speakerPrefix(
-        segment.speaker, speakerAliases, personNames, unknownSpeakerName)
+        segment, speakerAliases, personNames, unknownSpeakerName, speakerMarks)
       let start = max(0, segment.startMilliseconds)
       let end = max(start, segment.endMilliseconds)
       return
@@ -312,11 +459,14 @@ enum RecordingTranscriptExporter {
 
   /// Transcripts without speaker labels are exported as plain text.
   private static func speakerPrefix(
-    _ speaker: RealtimeSpeaker?,
+    _ segment: RealtimeTranscriptEvent,
     _ speakerAliases: [String: String],
     _ personNames: [String: String],
-    _ unknownSpeakerName: String
+    _ unknownSpeakerName: String,
+    _ marks: [RecordingSpeakerMark]
   ) -> String {
+    if let mark = RecordingSpeakerMark.matching(SpeakerTimeRange(segment), in: marks) { return "\(mark.name): " }
+    let speaker = segment.speaker
     guard speaker != nil else { return "" }
     let name = effectiveSpeakerName(
       speaker,
@@ -334,7 +484,8 @@ enum RecordingTranscriptExporter {
     personNames: [String: String] = [:],
     format: RecordingTranscriptExportFormat,
     directory: URL = FileManager.default.temporaryDirectory,
-    unknownSpeakerName: String = "Unknown speaker"
+    unknownSpeakerName: String = "Unknown speaker",
+    speakerMarks: [RecordingSpeakerMark] = []
   ) throws -> RecordingShareItem {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let url = directory.appending(
@@ -346,14 +497,14 @@ enum RecordingTranscriptExporter {
         transcript: transcript,
         speakerAliases: speakerAliases,
         personNames: personNames,
-        unknownSpeakerName: unknownSpeakerName
+        unknownSpeakerName: unknownSpeakerName, speakerMarks: speakerMarks
       )
     case .srt:
       content = srt(
         transcript: transcript,
         speakerAliases: speakerAliases,
         personNames: personNames,
-        unknownSpeakerName: unknownSpeakerName
+        unknownSpeakerName: unknownSpeakerName, speakerMarks: speakerMarks
       )
     }
     try Data(content.utf8).write(to: url, options: [.atomic])
@@ -382,8 +533,14 @@ enum RecordingTranscriptExporter {
     return String(format: "%02d:%02d:%02d,%03d", hours, minutes, seconds, remainder)
   }
 
-  private static func sorted(_ transcript: [RealtimeTranscriptEvent]) -> [RealtimeTranscriptEvent] {
-    transcript.sorted {
+  private static func sorted(_ transcript: [RealtimeTranscriptEvent], marks: [RecordingSpeakerMark]) -> [RealtimeTranscriptEvent] {
+    let segments = transcript.flatMap { paragraph -> [RealtimeTranscriptEvent] in
+      guard !marks.isEmpty, paragraph.macLines != nil else { return [paragraph] }
+      let lines = paragraph.individualSentences
+      return lines.contains { RecordingSpeakerMark.matching(SpeakerTimeRange($0), in: marks) != nil }
+        ? lines : [paragraph]
+    }
+    return segments.sorted {
       if $0.startMilliseconds == $1.startMilliseconds { return $0.id < $1.id }
       return $0.startMilliseconds < $1.startMilliseconds
     }

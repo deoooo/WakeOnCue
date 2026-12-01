@@ -1,6 +1,6 @@
 # Realtime Processing
 
-> **iPhone 和 Mac App 都已不接入 Gateway。** 实时字幕、说话人区分和声纹功能已从 iPhone App 移除，旧的 Mac 菜单栏 App 及其线上会议录制已删除；本文描述的是保留给后续 API/Agent 阶段的服务端实现。iPhone 的转写和摘要见[第三方服务说明](ai-providers.md)。
+> **iPhone 和 Mac App 都已不接入 Gateway。** iPhone 的历史录音说话人标记和声音比对在本机执行，旧的 Mac 菜单栏 App 及其线上会议录制已删除；本文描述的是保留给后续 API/Agent 阶段的服务端实现。iPhone 的转写和摘要见[第三方服务说明](ai-providers.md)。
 
 WakeOnCue 的实时分析是一条可失败的旁路，不能成为录音链路的依赖：
 

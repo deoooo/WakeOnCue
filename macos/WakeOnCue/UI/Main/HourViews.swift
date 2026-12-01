@@ -141,6 +141,9 @@ struct HourRow: View {
           .padding(.top, 1)
         VStack(alignment: .leading, spacing: 8) {
           content
+          if hour.state == .quiet || hour.state == .speech || !hour.voiceLabels.isEmpty {
+            AudioRangeMarks(hour: hour, segments: data.segments, marks: data.marks)
+          }
           if !hour.deviceMarks.isEmpty { DeviceMarkList(marks: hour.deviceMarks) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -180,7 +183,7 @@ struct HourRow: View {
         }
       }
     case .quiet:
-      Text("录了，但这一小时没人说话，没有总结。").font(.callout).foregroundStyle(.secondary)
+      Text("这一小时有录音，暂无转录。").font(.callout).foregroundStyle(.secondary)
     case .none:
       Text("这一小时没有录音。").font(.callout).foregroundStyle(.secondary)
     case .gap(let text):
@@ -227,6 +230,11 @@ struct HourRow: View {
         Button("播放这一小时") {
           if let first = hour.sentences.first { model.play(first) }
         }
+        if model.preferences.rememberVoices && !model.voices.people.isEmpty {
+          Button(model.voices.checkingHour == hour.interval.start ? "正在查找相似声音…" : "查找这一小时的相似声音") {
+            Task { await model.voices.findCandidates(in: hour.interval) }
+          }.disabled(model.voices.checkingHour != nil)
+        }
         Button("重新生成总结") { model.summaries.regenerate(hour: hour.interval.start) }
           .disabled(model.summaries.engineName == nil)
         Button("重新转录并总结") { model.refiner.retranscribe(hour.interval, summarizeAll: true) }
@@ -262,7 +270,7 @@ struct HourRow: View {
     let shown = showAll ? hour.sentences : hour.keySentences
     VStack(alignment: .leading, spacing: 0) {
       ForEach(shown) { sentence in
-        SentenceRow(sentence: sentence, highlighted: model.ui.highlighted == sentence.id) {
+        SentenceRow(sentence: sentence, context: hour.sentences, highlighted: model.ui.highlighted == sentence.id) {
           model.play(sentence)
         }
       }

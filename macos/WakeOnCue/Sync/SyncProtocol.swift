@@ -29,9 +29,10 @@ nonisolated enum SyncProtocol {
     static let marks = "marks"
     /// `libraryPull` … `editsStored`: the Mac's conversations, their audio and edits to them.
     static let library = "library"
+    static let speakerLabels = "speakerLabels"
   }
   /// Everything this build of the Mac understands.
-  static let features = [Feature.marks, Feature.library]
+  static let features = [Feature.marks, Feature.library, Feature.speakerLabels]
   /// Days per `libraryPull` answer, so one connection never holds the Mac for long.
   static let daysPerPull = 30
 
@@ -191,19 +192,21 @@ nonisolated enum SyncProtocol {
     var speaker: String
     var name: String?
     var text: String
+    var manual: Bool?
 
-    init(id: Int64, start: Date, end: Date, speaker: String, name: String?, text: String) {
+    init(id: Int64, start: Date, end: Date, speaker: String, name: String?, text: String, manual: Bool? = nil) {
       self.id = id
       self.start = start
       self.end = end
       self.speaker = speaker
       self.name = name
       self.text = text
+      self.manual = manual
     }
 
     // Seconds since 1970 rather than ISO 8601, which `JSONEncoder.sync` writes to the second:
     // sentences a moment apart must keep their order and place in the audio.
-    private enum CodingKeys: String, CodingKey { case id, start, end, speaker, name, text }
+    private enum CodingKeys: String, CodingKey { case id, start, end, speaker, name, text, manual }
 
     init(from decoder: Decoder) throws {
       let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -212,6 +215,7 @@ nonisolated enum SyncProtocol {
       end = Date(timeIntervalSince1970: try container.decode(Double.self, forKey: .end))
       speaker = try container.decode(String.self, forKey: .speaker)
       name = try container.decodeIfPresent(String.self, forKey: .name)
+      manual = try container.decodeIfPresent(Bool.self, forKey: .manual)
       text = try container.decode(String.self, forKey: .text)
     }
 
@@ -222,6 +226,7 @@ nonisolated enum SyncProtocol {
       try container.encode(end.timeIntervalSince1970, forKey: .end)
       try container.encode(speaker, forKey: .speaker)
       try container.encodeIfPresent(name, forKey: .name)
+      try container.encodeIfPresent(manual, forKey: .manual)
       try container.encode(text, forKey: .text)
     }
   }
@@ -255,6 +260,8 @@ nonisolated enum SyncProtocol {
     var deviceRecordings: [DeviceRecording]
     /// Changes whenever anything above does.
     var digest: String
+    /// Audio timeline and masks independent of edits to names or text.
+    var audioDigest: String? = nil
   }
 
   /// Everything one day holds. A conversation the phone has for this day but that is not listed
@@ -275,6 +282,8 @@ nonisolated enum SyncProtocol {
       case restore
       /// Sets the title; an empty `value` clears it.
       case rename
+      /// Manually confirmed names for specific source sentences.
+      case speaker
     }
 
     /// Unique per edit, so a resent one is applied once.
@@ -285,6 +294,7 @@ nonisolated enum SyncProtocol {
     var kind: Kind
     var value: String?
     var madeAt: Date
+    var sentenceIDs: [Int64]? = nil
   }
 
   enum Message: Codable, Equatable {

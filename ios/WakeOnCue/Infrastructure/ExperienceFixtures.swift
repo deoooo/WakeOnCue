@@ -45,6 +45,9 @@ enum ExperienceFixtures {
       }
       try JSONEncoder().encode(segments).write(to: layout.transcriptURL(recordingID: id), options: .atomic)
     }
+    if ProcessInfo.processInfo.environment["WAKEONCUE_SPEAKER_FIXTURES"] == "1" {
+      try await prepareSpeakerRecordings(layout: layout, store: store)
+    }
     if ProcessInfo.processInfo.environment["WAKEONCUE_EXPERIENCE_UNREADABLE_TRANSCRIPT"] == "1" {
       try Data("unreadable".utf8).write(
         to: layout.transcriptURL(recordingID: "experience-01"), options: .atomic)
@@ -53,6 +56,44 @@ enum ExperienceFixtures {
     let input = documents.appending(path: "experience-input.m4a")
     if !FileManager.default.fileExists(atPath: input.path) {
       try FileManager.default.copyItem(at: layout.downloadedAudioURL(recordingID: "experience-01"), to: input)
+    }
+  }
+
+  private static func prepareSpeakerRecordings(layout: RecordingFileLayout, store: RecordingStore) async throws {
+    for (id, title) in [("speaker-text-only", "Archived interview"), ("speaker-audio-only", "巡店现场录音"),
+      ("speaker-paragraph", "Imported conversation excerpt"), ("speaker-untimed", "Untimed interview")] {
+      if let existing = try? await store.recording(id: id) {
+        if existing.resolvedTitle != title { _ = try await store.updateRecordingTitle(recordingID: id, title: title) }
+        continue
+      }
+      let audio = try layout.downloadedAudioURL(recordingID: id)
+      if ["speaker-audio-only", "speaker-untimed"].contains(id) {
+        try FileManager.default.copyItem(at: layout.downloadedAudioURL(recordingID: "experience-01"), to: audio)
+      }
+      let start = Date.now
+      let record = RecordingRecord(id: id, createdAt: start, startedAt: start, status: .recording,
+        localAudioPath: audio.path, deviceModel: "Simulator fixture", appVersion: "test",
+        metadata: ["storage_mode": "local"])
+      try await store.createRecording(record, createPayloadPath: "", enqueueUpload: false)
+      try await store.completeLocally(recordingID: id, duration: 60)
+      _ = try await store.updateRecordingTitle(recordingID: id, title: title)
+      if id == "speaker-text-only" || id == "speaker-untimed" {
+        let segments = ["First archived passage.", "Second archived passage.", "Third archived passage."].enumerated().map { index, text in
+          RealtimeTranscriptEvent(recordingID: id, segmentID: "voice-\(index)", revision: 1,
+            startMilliseconds: id == "speaker-untimed" ? 0 : index * 3000,
+            endMilliseconds: id == "speaker-untimed" ? 0 : (index + 1) * 3000, text: text,
+            isFinal: true, speaker: nil)
+        }
+        try JSONEncoder().encode(segments).write(to: layout.transcriptURL(recordingID: id), options: .atomic)
+      } else if id == "speaker-paragraph" {
+        let lines = [MacTranscriptLine(id: 701, startMS: 1000, endMS: 4000, text: "Which store? "),
+          MacTranscriptLine(id: 702, startMS: 4500, endMS: 7000, text: "The downtown store.")]
+        let paragraph = RealtimeTranscriptEvent(recordingID: id, segmentID: "mac_701", revision: 1,
+          startMilliseconds: 1000, endMilliseconds: 7000, text: lines.map(\.text).joined(), isFinal: true,
+          speaker: RealtimeSpeaker(clusterID: "mac-other", displayName: "Someone else"),
+          macSentenceIDs: lines.map(\.id), macLines: lines)
+        try JSONEncoder().encode([paragraph]).write(to: layout.transcriptURL(recordingID: id), options: .atomic)
+      }
     }
   }
 

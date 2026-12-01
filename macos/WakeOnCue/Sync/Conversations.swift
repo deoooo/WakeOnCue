@@ -11,7 +11,7 @@ nonisolated enum ConversationRules {
   /// …joins the nearest conversation this close, or is left out of the list.
   static let minorReach: TimeInterval = 10 * 60
   /// Bumped when the cutting or the digest changes, so every phone fetches every day again.
-  static let version = "3"
+  static let version = "4"
 }
 
 /// Builds a day's conversations from its sentences. Pure: the same input gives the same
@@ -69,15 +69,20 @@ nonisolated enum ConversationBuilder {
         .sorted { ($0.source, $0.recordingID) < ($1.source, $1.recordingID) }
       let lines = group.map {
         SyncProtocol.LibrarySentence(
-          id: $0.id, start: $0.start, end: $0.end, speaker: $0.speaker.rawValue, name: $0.speakerName, text: $0.text)
+          id: $0.id, start: $0.start, end: $0.end, speaker: $0.speaker.rawValue, name: $0.speakerName, text: $0.text, manual: $0.manuallyLabeled)
       }
+      let hidden = marks.filter { $0.start < range.end && $0.end > range.start }.map {
+        "\($0.start.timeIntervalSince1970)/\($0.end.timeIntervalSince1970)"
+      }.sorted()
+      let times = lines.map { "\($0.id)/\($0.start.timeIntervalSince1970)/\($0.end.timeIntervalSince1970)" }
+      let audioDigest = SyncProtocol.digest((times + hidden + sources).joined(separator: "\n"))
       let title = titles[id]
-      let digestText = ([ConversationRules.version, id, title ?? ""]
-        + lines.map { "\($0.id)|\($0.start.timeIntervalSince1970)|\($0.end.timeIntervalSince1970)|\($0.speaker)|\($0.name ?? "")|\($0.text)" }
+      let digestText = ([ConversationRules.version, id, title ?? "", audioDigest]
+        + lines.map { "\($0.id)|\($0.start.timeIntervalSince1970)|\($0.end.timeIntervalSince1970)|\($0.speaker)|\($0.name ?? "")|\($0.manual == true)|\($0.text)" }
         + recordings.map { "\($0.source)/\($0.recordingID)" }).joined(separator: "\n")
       return SyncProtocol.LibraryConversation(
         id: id, start: start, end: range.end, sources: sources, title: title, overview: nil, keyPoints: [], todos: [],
-        sentences: lines, deviceRecordings: recordings, digest: SyncProtocol.digest(digestText))
+        sentences: lines, deviceRecordings: recordings, digest: SyncProtocol.digest(digestText), audioDigest: audioDigest)
     }
   }
 }
@@ -170,6 +175,28 @@ struct ConversationLibrary {
       titles: store.conversationTitles(day: key), remote: remote)
     return SyncProtocol.LibraryDay(
       day: key, digest: digest ?? dayDigests()[key] ?? "", conversations: conversations)
+  }
+
+  enum SpeakerEditResult { case applied, alreadyApplied, unavailable }
+
+  func applySpeakerEdit(_ edit: SyncProtocol.LibraryEdit) throws -> SpeakerEditResult {
+    if store.hasAppliedEdit(id: edit.id) { return .alreadyApplied }
+    guard let ids = edit.sentenceIDs, !ids.isEmpty, ids.count <= 256, edit.end > edit.start else { return .unavailable }
+    if let name = edit.value, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.utf8.count > 1024 {
+      return .unavailable
+    }
+    // Conversation cuts can change while the phone is offline. Use the original IDs
+    // and time span, allowing for the wire encoding of Dates to whole seconds.
+    let rows = store.sentences(ids: ids)
+    guard Set(rows.map(\.id)) == Set(ids), rows.allSatisfy({
+      $0.start >= edit.start.addingTimeInterval(-1) && $0.end <= edit.end.addingTimeInterval(2)
+    }) else { return .unavailable }
+    do {
+      try store.labelSpeakers(ids: ids, name: edit.value, editID: edit.id)
+    } catch let error as CocoaError where error.code == .fileNoSuchFile {
+      return .unavailable
+    }
+    return .applied
   }
 
   /// Finds a conversation by its ID: the first sentence it starts with.

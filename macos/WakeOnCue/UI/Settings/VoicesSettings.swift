@@ -20,7 +20,7 @@ struct VoicesSettings: View {
         }
         Toggle(isOn: Binding(get: { preferences.rememberVoices }, set: setRemembering)) {
           Text("记住声音")
-          Text("在之后的录音里自动认出已命名的人。声纹属于生物识别信息，开启前会再次说明。")
+          Text("在之后的录音里提示相似声音，由你确认说话人。声纹属于生物识别信息，开启前会再次说明。")
         }
         modelStatus(voices.modelState)
       }
@@ -73,7 +73,7 @@ struct VoicesSettings: View {
 
       Section {
         if voices.people.isEmpty {
-          Text("还没有记住的声音。打开“记住声音”后，在录音里右键一句话选“这是谁…”给说话人命名，之后就会自动认出这个人。")
+          Text("还没有记住的声音。打开“记住声音”后，在转录里点说话人名字，试听并勾选“记住这个声音”。")
             .font(.callout).foregroundStyle(.secondary)
         }
         ForEach(voices.people) { person in
@@ -114,7 +114,7 @@ struct VoicesSettings: View {
     if on {
       alert.messageText = "记住别人的声音？"
       alert.informativeText = """
-        开启后，你在录音里给说话人命名时，WakeOnCue 会保存这个人的声纹，之后的录音里自动认出他。
+        开启后，在录音里勾选“记住这个声音”才会保存所选片段的声纹，之后遇到相似声音会提醒你确认。
 
         声纹属于生物识别信息，很多地区要求先征得本人同意。声纹只保存在这台 Mac 的钥匙串里，不上传；\
         一年没再听到会自动删除；关闭后会删除全部声纹。
